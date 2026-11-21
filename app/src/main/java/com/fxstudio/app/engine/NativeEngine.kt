@@ -1,0 +1,56 @@
+package com.fxstudio.app.engine
+
+/**
+ * JNI bridge to the C++ engine (app/src/main/cpp). Every call is non-blocking on the audio
+ * thread side: setters only write atomics read by the audio callback.
+ */
+object NativeEngine {
+    const val SOURCE_TEST = 0
+    const val SOURCE_EXTERNAL = 1   // AudioPlaybackCapture frames pushed from Kotlin
+    const val SOURCE_MIC = 2
+
+    const val TEST_GROOVE = 0
+    const val TEST_PINK = 1
+    const val TEST_CLICKS = 2
+    const val TEST_SINE = 3
+
+    // Global parameter ids (must match fx::GlobalParam)
+    const val G_MASTER_DB = 0
+    const val G_MIX = 1
+    const val G_INTENSITY = 2
+    const val G_BYPASS = 3
+    const val G_PARALLEL = 4
+    const val G_INPUT_DB = 5
+    const val G_LIMITER = 6
+
+    @Volatile
+    var loaded: Boolean = false
+        private set
+
+    fun load(): Boolean {
+        if (loaded) return true
+        loaded = runCatching { System.loadLibrary("fxstudio") }.isSuccess
+        return loaded
+    }
+
+    external fun nativeCatalog(): String
+    external fun nativeStart(source: Int, sampleRate: Int): Int
+    external fun nativeStop()
+    external fun nativeSetEnabled(slot: Int, on: Boolean)
+    external fun nativeSetIntensity(slot: Int, value: Float)
+    external fun nativeSetParam(slot: Int, param: Int, value: Float)
+    external fun nativeSetOrder(order: IntArray)
+    external fun nativeSetGlobal(id: Int, value: Float)
+    external fun nativeAllOff()
+    external fun nativeSetTestMode(mode: Int)
+    external fun nativeResetCaptureClock()
+    external fun nativePushCapture(data: ShortArray, frames: Int, framePos: Long, timeNs: Long)
+    external fun nativeStatus(out: FloatArray)
+    external fun nativeSlotStates(out: IntArray)
+    external fun nativeLastClickNs(): Long
+    external fun nativeInjectClick()
+    external fun nativeBenchmark(sampleRate: Int, seconds: Float): String
+    external fun nativeGccPhat(ref: FloatArray, sig: FloatArray, sampleRate: Int, maxLagMs: Float, minSepMs: Float, maxPeaks: Int): FloatArray
+    external fun nativeDetectClicks(rec: FloatArray, sampleRate: Int): FloatArray
+    external fun nativeBandRmsDb(x: FloatArray, sampleRate: Int, lo: Float, hi: Float): Float
+}

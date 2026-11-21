@@ -1,0 +1,121 @@
+// JNI bridge: com.fxstudio.app.engine.NativeEngine
+#include <jni.h>
+
+#include <string>
+#include <vector>
+
+#include "../dsp/Analysis.h"
+#include "FxEngine.h"
+
+using fx::FxEngine;
+using fx::GlobalParam;
+
+#define FX_JNI(ret, name) extern "C" JNIEXPORT ret JNICALL Java_com_fxstudio_app_engine_NativeEngine_##name
+
+FX_JNI(jstring, nativeCatalog)(JNIEnv* env, jobject) {
+    const std::string json = fx::catalogJson();
+    return env->NewStringUTF(json.c_str());
+}
+
+FX_JNI(jint, nativeStart)(JNIEnv*, jobject, jint source, jint sampleRate) {
+    return FxEngine::instance().start((fx::Source)source, sampleRate);
+}
+
+FX_JNI(void, nativeStop)(JNIEnv*, jobject) { FxEngine::instance().stop(); }
+
+FX_JNI(void, nativeSetEnabled)(JNIEnv*, jobject, jint slot, jboolean on) {
+    FxEngine::instance().chain().setEnabled(slot, on == JNI_TRUE);
+}
+
+FX_JNI(void, nativeSetIntensity)(JNIEnv*, jobject, jint slot, jfloat v) { FxEngine::instance().chain().setIntensity(slot, v); }
+
+FX_JNI(void, nativeSetParam)(JNIEnv*, jobject, jint slot, jint param, jfloat v) {
+    FxEngine::instance().chain().setParam(slot, param, v);
+}
+
+FX_JNI(void, nativeSetOrder)(JNIEnv* env, jobject, jintArray order) {
+    const jsize n = env->GetArrayLength(order);
+    std::vector<jint> tmp((size_t)n);
+    env->GetIntArrayRegion(order, 0, n, tmp.data());
+    std::vector<int> o(tmp.begin(), tmp.end());
+    FxEngine::instance().chain().setOrder(o.data(), (int)o.size());
+}
+
+FX_JNI(void, nativeSetGlobal)(JNIEnv*, jobject, jint id, jfloat v) {
+    if (id >= 0 && id < (int)GlobalParam::Count) FxEngine::instance().chain().setGlobal((GlobalParam)id, v);
+}
+
+FX_JNI(void, nativeAllOff)(JNIEnv*, jobject) { FxEngine::instance().chain().allOff(); }
+
+FX_JNI(void, nativeSetTestMode)(JNIEnv*, jobject, jint mode) { FxEngine::instance().setTestMode(mode); }
+
+FX_JNI(void, nativeResetCaptureClock)(JNIEnv*, jobject) { FxEngine::instance().resetCaptureClock(); }
+
+FX_JNI(void, nativePushCapture)(JNIEnv* env, jobject, jshortArray data, jint frames, jlong framePos, jlong timeNs) {
+    if (frames <= 0) return;
+    jshort* p = static_cast<jshort*>(env->GetPrimitiveArrayCritical(data, nullptr));
+    if (!p) return;
+    FxEngine::instance().pushCapture(reinterpret_cast<const int16_t*>(p), frames, framePos, timeNs);
+    env->ReleasePrimitiveArrayCritical(data, p, JNI_ABORT);
+}
+
+FX_JNI(void, nativeStatus)(JNIEnv* env, jobject, jfloatArray out) {
+    const jsize n = env->GetArrayLength(out);
+    std::vector<float> tmp((size_t)n, 0.0f);
+    FxEngine::instance().status(tmp.data(), (int)n);
+    env->SetFloatArrayRegion(out, 0, n, tmp.data());
+}
+
+FX_JNI(void, nativeSlotStates)(JNIEnv* env, jobject, jintArray out) {
+    auto& c = FxEngine::instance().chain();
+    const jsize n = std::min<jsize>(env->GetArrayLength(out), c.slotCount());
+    std::vector<jint> tmp((size_t)n);
+    for (jsize i = 0; i < n; ++i) tmp[(size_t)i] = (jint)c.slotState(i);
+    env->SetIntArrayRegion(out, 0, n, tmp.data());
+}
+
+FX_JNI(jlong, nativeLastClickNs)(JNIEnv*, jobject) { return FxEngine::instance().lastClickNs(); }
+
+FX_JNI(void, nativeInjectClick)(JNIEnv*, jobject) { FxEngine::instance().injectClick(); }
+
+FX_JNI(jstring, nativeBenchmark)(JNIEnv* env, jobject, jint sampleRate, jfloat seconds) {
+    const std::string json = fx::benchmarkJson((float)sampleRate, seconds);
+    return env->NewStringUTF(json.c_str());
+}
+
+FX_JNI(jfloatArray, nativeGccPhat)(JNIEnv* env, jobject, jfloatArray ref, jfloatArray sig, jint sampleRate, jfloat maxLagMs,
+                                   jfloat minSepMs, jint maxPeaks) {
+    const jsize nr = env->GetArrayLength(ref), ns = env->GetArrayLength(sig);
+    std::vector<float> a((size_t)nr), b((size_t)ns);
+    env->GetFloatArrayRegion(ref, 0, nr, a.data());
+    env->GetFloatArrayRegion(sig, 0, ns, b.data());
+    std::vector<fx::CorrPeak> peaks((size_t)std::max(1, (int)maxPeaks));
+    const int found = fx::gccPhat(a.data(), nr, b.data(), ns, (float)sampleRate, maxLagMs, minSepMs, peaks.data(), (int)peaks.size());
+    jfloatArray out = env->NewFloatArray(found * 3);
+    std::vector<float> flat((size_t)found * 3);
+    for (int i = 0; i < found; ++i) {
+        flat[(size_t)(3 * i)] = peaks[(size_t)i].lagMs;
+        flat[(size_t)(3 * i + 1)] = peaks[(size_t)i].value;
+        flat[(size_t)(3 * i + 2)] = peaks[(size_t)i].snr;
+    }
+    env->SetFloatArrayRegion(out, 0, found * 3, flat.data());
+    return out;
+}
+
+FX_JNI(jfloatArray, nativeDetectClicks)(JNIEnv* env, jobject, jfloatArray rec, jint sampleRate) {
+    const jsize n = env->GetArrayLength(rec);
+    std::vector<float> a((size_t)n);
+    env->GetFloatArrayRegion(rec, 0, n, a.data());
+    float onsets[64];
+    const int c = fx::detectClicks(a.data(), n, (float)sampleRate, onsets, 64);
+    jfloatArray out = env->NewFloatArray(c);
+    env->SetFloatArrayRegion(out, 0, c, onsets);
+    return out;
+}
+
+FX_JNI(jfloat, nativeBandRmsDb)(JNIEnv* env, jobject, jfloatArray x, jint sampleRate, jfloat lo, jfloat hi) {
+    const jsize n = env->GetArrayLength(x);
+    std::vector<float> a((size_t)n);
+    env->GetFloatArrayRegion(x, 0, n, a.data());
+    return fx::bandRmsDb(a.data(), n, (float)sampleRate, lo, hi);
+}
