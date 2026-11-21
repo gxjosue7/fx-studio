@@ -161,3 +161,102 @@ FX_JNI(void, nativePadStates)(JNIEnv* env, jobject, jintArray out) {
     for (jsize i = 0; i < n; ++i) tmp[(size_t)i] = (jint)pads.state(i);
     env->SetIntArrayRegion(out, 0, n, tmp.data());
 }
+
+// ---------------------------------------------------------------- Drums (drum pads, kits, drum machine)
+FX_JNI(jstring, nativeDrumCatalog)(JNIEnv* env, jobject) {
+    const std::string json = fx::drumCatalogJson();
+    return env->NewStringUTF(json.c_str());
+}
+
+FX_JNI(void, nativeDrumSetSound)(JNIEnv*, jobject, jint pad, jint sound) { FxEngine::instance().drums().setPadSound(pad, sound); }
+
+FX_JNI(void, nativeDrumSetParam)(JNIEnv*, jobject, jint pad, jint param, jfloat v) {
+    FxEngine::instance().drums().setPadParam(pad, param, v);
+}
+
+FX_JNI(void, nativeDrumTrigger)(JNIEnv*, jobject, jint pad, jfloat velocity) { FxEngine::instance().drums().trigger(pad, velocity); }
+
+FX_JNI(void, nativeDrumRelease)(JNIEnv*, jobject, jint pad) { FxEngine::instance().drums().release(pad); }
+
+FX_JNI(void, nativeDrumStopAll)(JNIEnv*, jobject) { FxEngine::instance().drums().stopAll(); }
+
+FX_JNI(void, nativeDrumPerform)(JNIEnv*, jobject, jint action, jfloat velocity) {
+    FxEngine::instance().drums().perform(action, velocity);
+}
+
+FX_JNI(jboolean, nativeDrumSetSlot)(JNIEnv*, jobject, jint target, jint slot, jint effect) {
+    return FxEngine::instance().drums().setSlotEffect(target, slot, effect) ? JNI_TRUE : JNI_FALSE;
+}
+
+FX_JNI(void, nativeDrumSetSlotEnabled)(JNIEnv*, jobject, jint target, jint slot, jboolean on) {
+    FxEngine::instance().drums().setSlotEnabled(target, slot, on == JNI_TRUE);
+}
+
+FX_JNI(void, nativeDrumSetSlotMix)(JNIEnv*, jobject, jint target, jint slot, jfloat mix) {
+    FxEngine::instance().drums().setSlotMix(target, slot, mix);
+}
+
+FX_JNI(void, nativeDrumSetSlotParam)(JNIEnv*, jobject, jint target, jint slot, jint param, jfloat v) {
+    FxEngine::instance().drums().setSlotParam(target, slot, param, v);
+}
+
+FX_JNI(void, nativeDrumSetGlobal)(JNIEnv*, jobject, jint id, jfloat v) { FxEngine::instance().drums().setGlobal(id, v); }
+
+FX_JNI(void, nativeDrumSetStep)(JNIEnv*, jobject, jint track, jint step, jint velocity) {
+    FxEngine::instance().drums().setStep(track, step, velocity);
+}
+
+// Bulk pattern transfer: values[track * maxSteps + step], velocity 0..127.
+FX_JNI(void, nativeDrumSetPattern)(JNIEnv* env, jobject, jintArray values) {
+    auto& d = FxEngine::instance().drums();
+    const jsize n = env->GetArrayLength(values);
+    std::vector<jint> tmp((size_t)n);
+    env->GetIntArrayRegion(values, 0, n, tmp.data());
+    for (jsize i = 0; i < n && i < fx::DrumEngine::kMaxPads * fx::DrumEngine::kMaxSteps; ++i)
+        d.setStep((int)i / fx::DrumEngine::kMaxSteps, (int)i % fx::DrumEngine::kMaxSteps, tmp[(size_t)i]);
+}
+
+FX_JNI(void, nativeDrumGetPattern)(JNIEnv* env, jobject, jintArray out) {
+    auto& d = FxEngine::instance().drums();
+    const jsize n = std::min<jsize>(env->GetArrayLength(out), fx::DrumEngine::kMaxPads * fx::DrumEngine::kMaxSteps);
+    std::vector<jint> tmp((size_t)n);
+    for (jsize i = 0; i < n; ++i) tmp[(size_t)i] = d.stepValue((int)i / fx::DrumEngine::kMaxSteps, (int)i % fx::DrumEngine::kMaxSteps);
+    env->SetIntArrayRegion(out, 0, n, tmp.data());
+}
+
+FX_JNI(void, nativeDrumSetTrack)(JNIEnv*, jobject, jint track, jboolean mute, jboolean solo) {
+    auto& d = FxEngine::instance().drums();
+    d.setTrackMute(track, mute == JNI_TRUE);
+    d.setTrackSolo(track, solo == JNI_TRUE);
+}
+
+FX_JNI(jboolean, nativeDrumLoadSample)(JNIEnv* env, jobject, jint slot, jfloatArray data, jint frames, jint channels, jfloat sampleRate) {
+    const jsize n = env->GetArrayLength(data);
+    if (frames <= 1 || channels < 1 || (jlong)frames * channels > n) return JNI_FALSE;
+    std::vector<float> tmp((size_t)n);
+    env->GetFloatArrayRegion(data, 0, n, tmp.data());
+    return FxEngine::instance().drums().loadSample(slot, tmp.data(), frames, channels, sampleRate) ? JNI_TRUE : JNI_FALSE;
+}
+
+FX_JNI(void, nativeDrumClearSample)(JNIEnv*, jobject, jint slot) { FxEngine::instance().drums().clearSample(slot); }
+
+// out[0] current step (-1 stopped), [1] playing, [2] pattern version, [3] active voices,
+// [4] dropped events, [5 + pad] pad level (0..1), [5 + maxPads + pad] trigger count.
+// Also frees effect instances / samples retired by the audio thread.
+FX_JNI(void, nativeDrumPoll)(JNIEnv* env, jobject, jfloatArray out) {
+    auto& d = FxEngine::instance().drums();
+    d.collect();
+    constexpr int P = fx::DrumEngine::kMaxPads;
+    float tmp[5 + 2 * P];
+    tmp[0] = (float)d.currentStep();
+    tmp[1] = d.playing() ? 1.0f : 0.0f;
+    tmp[2] = (float)(d.patternVersion() & 0xFFFFFF);
+    tmp[3] = (float)d.activeVoices();
+    tmp[4] = (float)(d.droppedEvents() & 0xFFFFFF);
+    for (int i = 0; i < P; ++i) {
+        tmp[5 + i] = d.padLevel(i);
+        tmp[5 + P + i] = (float)(d.triggerCount(i) & 0xFFFFFF);
+    }
+    const jsize n = std::min<jsize>(env->GetArrayLength(out), 5 + 2 * P);
+    env->SetFloatArrayRegion(out, 0, n, tmp);
+}

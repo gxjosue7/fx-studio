@@ -93,7 +93,18 @@ private val SoundColor = Color(0xFF38D9FF)
  * whatever another app is playing. No capture, no audio focus request, no MediaSession.
  */
 @Composable
-fun IndependentScreen(graph: AppGraph, actions: UiActions) {
+fun IndependentScreen(graph: AppGraph, actions: UiActions, initialSection: IndSection = IndSection.FX) {
+    var section by rememberSaveable { mutableStateOf(initialSection) }
+    when (section) {
+        IndSection.FX -> FxPadsScreen(graph, actions) { section = it }
+        IndSection.DRUMS -> DrumPadsScreen(graph, actions) { section = it }
+        IndSection.MACHINE -> DrumMachineScreen(graph, actions) { section = it }
+        IndSection.KITS -> KitsScreen(graph, actions) { section = it }
+    }
+}
+
+@Composable
+private fun FxPadsScreen(graph: AppGraph, actions: UiActions, onSection: (IndSection) -> Unit) {
     val c = graph.controller
     val padStates by graph.padStates.collectAsState()
     val effects by c.effects.collectAsState()
@@ -160,6 +171,7 @@ fun IndependentScreen(graph: AppGraph, actions: UiActions) {
             item(span = { GridItemSpan(maxLineSpan) }) { Header(graph) }
             item(span = { GridItemSpan(maxLineSpan) }) { ModeSwitch(graph) }
             item(span = { GridItemSpan(maxLineSpan) }) { NotificationBanner(graph, actions) }
+            item(span = { GridItemSpan(maxLineSpan) }) { SectionTabs(IndSection.FX, onSection) }
             item(span = { GridItemSpan(maxLineSpan) }) { MixerPanel(graph, actions) }
             if (favorites.isNotEmpty()) {
                 item(span = { GridItemSpan(maxLineSpan) }) {
@@ -228,7 +240,7 @@ fun IndependentScreen(graph: AppGraph, actions: UiActions) {
 }
 
 @Composable
-private fun MixerPanel(graph: AppGraph, actions: UiActions) {
+internal fun MixerPanel(graph: AppGraph, actions: UiActions, startExpanded: Boolean = true) {
     val c = graph.controller
     val runtime by AudioRuntime.state.collectAsState()
     val status by graph.status.collectAsState()
@@ -236,7 +248,7 @@ private fun MixerPanel(graph: AppGraph, actions: UiActions) {
     val g by c.globals.collectAsState()
     val haptics = LocalHaptics.current
     val active = runtime.running && runtime.source == SourceKind.PADS
-    var expanded by rememberSaveable { mutableStateOf(true) }
+    var expanded by rememberSaveable { mutableStateOf(startExpanded) }
     Panel(Modifier.fillMaxWidth()) {
         Column {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -248,8 +260,8 @@ private fun MixerPanel(graph: AppGraph, actions: UiActions) {
             }
             if (expanded) {
                 Spacer(Modifier.height(6.dp))
-                Text("Os pads tocam sons do próprio FX Studio pela mesma saída do Spotify (ex.: a JBL), sem captura e sem pausar a música. " +
-                    "Tocar um pad liga a mesa automaticamente.", color = Fx.TextDim, style = MaterialTheme.typography.bodySmall)
+                Text("Os pads e a bateria tocam sons do próprio FX Studio pela mesma saída do Spotify (ex.: a JBL), sem captura e sem pausar a música. " +
+                    "Tocar um pad ou dar PLAY liga a mesa automaticamente.", color = Fx.TextDim, style = MaterialTheme.typography.bodySmall)
             }
             Spacer(Modifier.height(10.dp))
             GlowButton(if (active) "DESLIGAR MESA" else "ATIVAR MESA", active, if (active) Fx.Red else Fx.Green, Modifier.fillMaxWidth(),

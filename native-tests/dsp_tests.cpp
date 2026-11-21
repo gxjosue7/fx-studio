@@ -942,6 +942,8 @@ static void testPads() {
     CHECK(j.find("\"effectPads\"") != std::string::npos && j.find("\"explosion\"") != std::string::npos, "pad catalog malformed");
 }
 
+#include "drum_tests.inc"
+
 int main(int argc, char** argv) {
     const char* dump = argc > 1 ? argv[1] : nullptr;
     if (argc > 2) {
@@ -949,6 +951,8 @@ int main(int argc, char** argv) {
         f << padCatalogJson();
         std::printf("pad catalog written to %s\n", argv[2]);
     }
+    const char* drumDump = argc > 3 ? argv[3] : nullptr;
+    const char* only = std::getenv("FX_ONLY");  // optional substring filter for quick runs
     struct T { const char* name; void (*fn)(); };
     std::printf("[catalog]\n");
     testCatalog(dump);
@@ -963,8 +967,22 @@ int main(int argc, char** argv) {
                        {"SPSC ring buffer", testRingBuffer},
                        {"benchmark", testBenchmark},
                        {"independent: sources", testSources},
-                       {"independent: pads", testPads}};
+                       {"independent: pads", testPads},
+                       {"drums: 45 instruments", drumtest::testInstruments},
+                       {"drums: distinct identities", drumtest::testDistinct},
+                       {"drums: pad parameters", drumtest::testPadParams},
+                       {"drums: modes, choke, polyphony", drumtest::testModesChoke},
+                       {"drums: sequencer", drumtest::testSequencer},
+                       {"drums: note fx, phrases, performance", drumtest::testNoteFxAndPhrases},
+                       {"drums: drum effects", drumtest::testDrumEffects},
+                       {"drums: slots, sends, stop", drumtest::testSlotsSendsStop},
+                       {"drums: user samples", drumtest::testSamples},
+                       {"drums: concurrency", drumtest::testConcurrency},
+                       {"drums: cpu", drumtest::testCpu}};
+    std::printf("[drums: catalog json]\n");
+    drumtest::testCatalogJson(drumDump);
     for (const auto& t : tests) {
+        if (only && !std::strstr(t.name, only)) continue;
         const int before = gFails;
         const auto t0 = std::chrono::steady_clock::now();
         std::printf("[%s]\n", t.name);

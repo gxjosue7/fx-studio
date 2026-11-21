@@ -49,6 +49,8 @@ class UiActions(
     val openNotificationSettings: () -> Unit,
     val share: (String) -> Unit,
     val openSpotify: () -> Unit,
+    /** Opens the system file picker for one audio file (drum sample import). */
+    val pickAudio: ((android.net.Uri) -> Unit) -> Unit = {},
 )
 
 /** Haptic helper honouring the user setting. */

@@ -68,4 +68,26 @@ object NativeEngine {
     external fun nativePadRelease(pad: Int)
     external fun nativePadStopAll(cutTails: Boolean)
     external fun nativePadStates(out: IntArray)
+
+    // Drums: drum pads, kits, drum machine (see DrumEngine.h). Slot targets: pad index,
+    // 100 + group, 200 = drum master. Sounds: 0..44 synthesised, 1000 + k = user sample k.
+    external fun nativeDrumCatalog(): String
+    external fun nativeDrumSetSound(pad: Int, sound: Int)
+    external fun nativeDrumSetParam(pad: Int, param: Int, value: Float)
+    external fun nativeDrumTrigger(pad: Int, velocity: Float)
+    external fun nativeDrumRelease(pad: Int)
+    external fun nativeDrumStopAll()
+    external fun nativeDrumPerform(action: Int, velocity: Float)
+    external fun nativeDrumSetSlot(target: Int, slot: Int, effect: Int): Boolean
+    external fun nativeDrumSetSlotEnabled(target: Int, slot: Int, on: Boolean)
+    external fun nativeDrumSetSlotMix(target: Int, slot: Int, mix: Float)
+    external fun nativeDrumSetSlotParam(target: Int, slot: Int, param: Int, value: Float)
+    external fun nativeDrumSetGlobal(id: Int, value: Float)
+    external fun nativeDrumSetStep(track: Int, step: Int, velocity: Int)
+    external fun nativeDrumSetPattern(values: IntArray)
+    external fun nativeDrumGetPattern(out: IntArray)
+    external fun nativeDrumSetTrack(track: Int, mute: Boolean, solo: Boolean)
+    external fun nativeDrumLoadSample(slot: Int, data: FloatArray, frames: Int, channels: Int, sampleRate: Float): Boolean
+    external fun nativeDrumClearSample(slot: Int)
+    external fun nativeDrumPoll(out: FloatArray)
 }

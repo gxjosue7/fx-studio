@@ -42,7 +42,7 @@ class UiScreenshotTest {
     private val actions = UiActions({}, {}, { it(false) }, {}, {}, {})
 
     private fun graph(): AppGraph {
-        val g = AppGraph(ApplicationProvider.getApplicationContext(), loadCatalog(), loadPads())
+        val g = AppGraph(ApplicationProvider.getApplicationContext(), loadCatalog(), loadPads(), loadDrums())
         g.controller.toggle("echo")
         g.controller.toggle("hall_reverb")
         g.controller.toggle("flanger")
@@ -90,6 +90,42 @@ class UiScreenshotTest {
         val g = graph()
         compose.setContent { FxTheme { Box(Modifier.background(Fx.Panel)) { com.fxstudio.app.ui.PadSheetContent(g, "src:explosion") } } }
         shot("00d-pad-explosion")
+    }
+
+    private fun drumGraph(): AppGraph = graph().also { g ->
+        g.drums.selectKit("trap")
+        g.drums.loadPattern("trap")
+        g.drums.updatePad(0) { it.copy(noteFx = com.fxstudio.app.state.NoteFx.ROLL) }
+    }
+
+    @Config(qualifiers = "w393dp-h1500dp-xxhdpi")
+    @Test fun drumPads() {
+        val g = drumGraph()
+        compose.setContent { FxTheme { Box(Modifier.background(Fx.Bg)) { com.fxstudio.app.ui.IndependentScreen(g, actions, com.fxstudio.app.ui.IndSection.DRUMS) } } }
+        shot("08-drum-pads")
+    }
+
+    @Config(qualifiers = "w393dp-h2100dp-xxhdpi")
+    @Test fun drumMachine() {
+        val g = drumGraph()
+        compose.setContent { FxTheme { Box(Modifier.background(Fx.Bg)) { com.fxstudio.app.ui.IndependentScreen(g, actions, com.fxstudio.app.ui.IndSection.MACHINE) } } }
+        shot("09-drum-machine")
+    }
+
+    @Config(qualifiers = "w393dp-h2600dp-xxhdpi")
+    @Test fun drumKits() {
+        val g = drumGraph()
+        compose.setContent { FxTheme { Box(Modifier.background(Fx.Bg)) { com.fxstudio.app.ui.IndependentScreen(g, actions, com.fxstudio.app.ui.IndSection.KITS) } } }
+        shot("10-kits")
+    }
+
+    @Config(qualifiers = "w393dp-h2600dp-xxhdpi")
+    @Test fun drumPadSheet() {
+        val g = drumGraph()
+        g.drums.setSlotEffect(com.fxstudio.app.state.SlotTarget.Pad(2), 0, "drum_comp")
+        g.drums.setSlotEffect(com.fxstudio.app.state.SlotTarget.Pad(2), 1, "drum_reverb")
+        compose.setContent { FxTheme { Box(Modifier.background(Fx.Panel)) { com.fxstudio.app.ui.DrumPadSheetContent(g, actions, 2) } } }
+        shot("11-drum-pad-config")
     }
 
     @Test fun rack() { render(Tab.RACK, processGraph()); shot("01-rack") }

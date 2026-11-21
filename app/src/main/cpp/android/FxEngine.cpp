@@ -165,9 +165,11 @@ void FxEngine::prepareForRate(float sr) {
         chain_.prepare(sr_);
         chainPrepared_ = true;
         pads_.prepare(sr_);
+        drums_.prepare(sr_);
         padsPrepared_ = true;
     } else if (!padsPrepared_) {
         pads_.prepare(sr_);
+        drums_.prepare(sr_);
         padsPrepared_ = true;
     }
 }
@@ -290,7 +292,10 @@ oboe::DataCallbackResult FxEngine::onAudioReady(oboe::AudioStream* stream, void*
         float* l = l_.data();
         float* r = r_.data();
         if (src == Source::Pads) {
-            pads_.render(l, r, n, chain_.getGlobal(GlobalParam::Bypass) > 0.5f, chain_.getGlobal(GlobalParam::GlobalIntensity));
+            const bool bypass = chain_.getGlobal(GlobalParam::Bypass) > 0.5f;
+            pads_.render(l, r, n, bypass, chain_.getGlobal(GlobalParam::GlobalIntensity));
+            drums_.setBypass(bypass);
+            drums_.renderAdd(l, r, n);  // drum pads + drum machine, mixed before the master stage
         } else if (src == Source::Test) {
             const int64_t before = test_.lastClickSample();
             test_.render(l, r, n);

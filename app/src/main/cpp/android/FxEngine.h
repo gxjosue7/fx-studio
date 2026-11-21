@@ -8,6 +8,7 @@
 #include <mutex>
 #include <vector>
 
+#include "../dsp/DrumEngine.h"
 #include "../dsp/FxChain.h"
 #include "../dsp/PadBank.h"
 #include "../dsp/SpscRing.h"
@@ -32,6 +33,7 @@ public:
 
     FxChain& chain() { return chain_; }
     PadBank& pads() { return pads_; }
+    DrumEngine& drums() { return drums_; }
     int start(Source source, int sampleRate);
     void stop();
     bool running() const { return running_.load(); }
@@ -61,6 +63,7 @@ private:
 
     FxChain chain_;
     PadBank pads_;
+    DrumEngine drums_;
     bool padsPrepared_ = false;
     TestSignal test_;
     SpscRing ring_;

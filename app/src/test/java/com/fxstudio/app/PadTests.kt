@@ -162,6 +162,10 @@ class PadTests {
             EngineNotificationText.build(SourceKind.PADS, EngineStatus(running = false, failed = true), 0, "BT", false).state)
         assertEquals(NotificationContent.State.STARTING,
             EngineNotificationText.build(SourceKind.PADS, EngineStatus(running = false), 0, "", false).state)
+        val dm = EngineNotificationText.build(SourceKind.PADS, EngineStatus(running = true, padsActive = 1), 0, "BT", false, drumMachineBpm = 128)
+        assertEquals("Modo Independente · Drum Machine 128 BPM + 1 pad · BT", dm.text)
+        val dr = EngineNotificationText.build(SourceKind.PADS, EngineStatus(running = true), 0, "", false, drumVoices = 3)
+        assertEquals("Modo Independente · Drums tocando", dr.text)
     }
 
     @Test fun microphoneOnlyForSourcesThatRecord() {

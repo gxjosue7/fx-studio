@@ -11,12 +11,18 @@ import androidx.core.content.ContextCompat
 import com.fxstudio.app.audio.PlaybackMonitor
 import com.fxstudio.app.audio.RouteMonitor
 import com.fxstudio.app.engine.Catalog
+import com.fxstudio.app.engine.DrumCatalog
 import com.fxstudio.app.engine.EngineStatus
 import com.fxstudio.app.engine.NativeEngine
 import com.fxstudio.app.engine.PadCatalog
 import com.fxstudio.app.sessionfx.AudioSessionReceiver
 import com.fxstudio.app.sessionfx.DirectFxEngine
 import com.fxstudio.app.state.AppMode
+import com.fxstudio.app.state.DrumBridge
+import com.fxstudio.app.state.DrumController
+import com.fxstudio.app.state.DrumPoll
+import com.fxstudio.app.state.DrumStore
+import com.fxstudio.app.state.FileSampleStore
 import com.fxstudio.app.state.EngineBridge
 import com.fxstudio.app.state.FxController
 import com.fxstudio.app.state.PresetRepository
@@ -74,8 +80,29 @@ object NativeBridge : EngineBridge {
     override fun padStopAll(cutTails: Boolean) = ok { NativeEngine.nativePadStopAll(cutTails) }
 }
 
+object NativeDrumBridge : DrumBridge {
+    private inline fun ok(block: () -> Unit) { if (NativeEngine.loaded) block() }
+    override fun setSound(pad: Int, sound: Int) = ok { NativeEngine.nativeDrumSetSound(pad, sound) }
+    override fun setParam(pad: Int, param: Int, value: Float) = ok { NativeEngine.nativeDrumSetParam(pad, param, value) }
+    override fun trigger(pad: Int, velocity: Float) = ok { NativeEngine.nativeDrumTrigger(pad, velocity) }
+    override fun release(pad: Int) = ok { NativeEngine.nativeDrumRelease(pad) }
+    override fun stopAll() = ok { NativeEngine.nativeDrumStopAll() }
+    override fun perform(action: Int, velocity: Float) = ok { NativeEngine.nativeDrumPerform(action, velocity) }
+    override fun setSlot(target: Int, slot: Int, effect: Int): Boolean = !NativeEngine.loaded || NativeEngine.nativeDrumSetSlot(target, slot, effect)
+    override fun setSlotEnabled(target: Int, slot: Int, on: Boolean) = ok { NativeEngine.nativeDrumSetSlotEnabled(target, slot, on) }
+    override fun setSlotMix(target: Int, slot: Int, mix: Float) = ok { NativeEngine.nativeDrumSetSlotMix(target, slot, mix) }
+    override fun setSlotParam(target: Int, slot: Int, param: Int, value: Float) = ok { NativeEngine.nativeDrumSetSlotParam(target, slot, param, value) }
+    override fun setGlobal(id: Int, value: Float) = ok { NativeEngine.nativeDrumSetGlobal(id, value) }
+    override fun setPattern(values: IntArray) = ok { NativeEngine.nativeDrumSetPattern(values) }
+    override fun getPattern(out: IntArray) = ok { NativeEngine.nativeDrumGetPattern(out) }
+    override fun setTrack(track: Int, mute: Boolean, solo: Boolean) = ok { NativeEngine.nativeDrumSetTrack(track, mute, solo) }
+    override fun loadSample(slot: Int, data: FloatArray, frames: Int, channels: Int, sampleRate: Float): Boolean =
+        !NativeEngine.loaded || NativeEngine.nativeDrumLoadSample(slot, data, frames, channels, sampleRate)
+    override fun clearSample(slot: Int) = ok { NativeEngine.nativeDrumClearSample(slot) }
+}
+
 /** Manual dependency graph (small app: no DI framework needed). */
-class AppGraph(app: Application, catalogOverride: Catalog? = null, padsOverride: PadCatalog? = null) {
+class AppGraph(app: Application, catalogOverride: Catalog? = null, padsOverride: PadCatalog? = null, drumsOverride: DrumCatalog? = null) {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     val nativeOk = NativeEngine.load()
     val catalog: Catalog = catalogOverride ?: if (nativeOk) Catalog.parse(NativeEngine.nativeCatalog()) else Catalog(1, emptyList())
@@ -87,6 +114,13 @@ class AppGraph(app: Application, catalogOverride: Catalog? = null, padsOverride:
     val playback = PlaybackMonitor(app)
     val direct = DirectFxEngine(scope)
     val lab = LabEngine(app, controller, direct, routes, playback)
+    val drumCatalog: DrumCatalog = drumsOverride ?: if (nativeOk) DrumCatalog.parse(NativeEngine.nativeDrumCatalog()) else DrumCatalog.EMPTY
+    private val drumStore = DrumStore(File(app.filesDir, "drums.json"), scope)
+    val drums = DrumController(drumCatalog, catalog, NativeDrumBridge, drumStore.load(), drumStore::save,
+        FileSampleStore(File(app.filesDir, "samples")))
+    private val _drumPoll = MutableStateFlow(DrumPoll())
+    /** Native drum engine snapshot (current step, pad levels, trigger counters). */
+    val drumPoll: StateFlow<DrumPoll> = _drumPoll.asStateFlow()
 
     private val _status = MutableStateFlow(EngineStatus())
     val status: StateFlow<EngineStatus> = _status.asStateFlow()
@@ -107,7 +141,10 @@ class AppGraph(app: Application, catalogOverride: Catalog? = null, padsOverride:
     private var warmUp: Job? = null
 
     init {
+        if (nativeOk && drumCatalog.limits.sampleSlots > 0) scope.launch(Dispatchers.IO) { drums.loadStoredSamples() }
         scope.launch(Dispatchers.Default) {
+            val maxPads = drumCatalog.limits.maxPads
+            val drumBuf = FloatArray(5 + 2 * maxPads)
             val buf = FloatArray(EngineStatus.SIZE)
             val slots = IntArray(catalog.effects.size)
             val pads = IntArray(padCount)
@@ -122,6 +159,14 @@ class AppGraph(app: Application, catalogOverride: Catalog? = null, padsOverride:
                     if (padCount > 0) {
                         NativeEngine.nativePadStates(pads)
                         if (!pads.contentEquals(_padStates.value)) _padStates.value = pads.copyOf()
+                    }
+                    if (!drumCatalog.isEmpty) {
+                        NativeEngine.nativeDrumPoll(drumBuf)
+                        val dp = DrumPoll.from(drumBuf, maxPads)
+                        if (dp != _drumPoll.value) {
+                            _drumPoll.value = dp
+                            launch(Dispatchers.Main) { drums.onPoll(dp) }
+                        }
                     }
                 }
                 // Fast refresh only while the UI is visible (meters/LEDs); slow otherwise (battery).
@@ -143,7 +188,11 @@ class AppGraph(app: Application, catalogOverride: Catalog? = null, padsOverride:
 
     fun onBecomingNoisy() {
         val s = controller.settings.value
-        if (s.appMode == AppMode.INDEPENDENT && s.stopOnNoisy && nativeOk) NativeEngine.nativePadStopAll(true)
+        if (s.appMode == AppMode.INDEPENDENT && s.stopOnNoisy && nativeOk) {
+            NativeEngine.nativePadStopAll(true)
+            drums.stop()
+            NativeEngine.nativeDrumStopAll()
+        }
     }
 }
 

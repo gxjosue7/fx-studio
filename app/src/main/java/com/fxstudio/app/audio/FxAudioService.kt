@@ -85,8 +85,11 @@ class FxAudioService : LifecycleService() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         super.onStartCommand(intent, flags, startId)
         when (intent?.action) {
-            ACTION_STOP -> { releaseCurrent(); AudioRuntime.update(RuntimeState()); stopSelfCompat() }
-            ACTION_ALL_OFF -> { graph.controller.allOff(); graph.controller.padsAllOff() }
+            ACTION_STOP -> { stopDrumMachine(); releaseCurrent(); AudioRuntime.update(RuntimeState()); stopSelfCompat() }
+            ACTION_ALL_OFF -> {
+                graph.controller.allOff(); graph.controller.padsAllOff()
+                graph.drums.stop(); graph.drums.stopAll()  // drum machine and drum pads too
+            }
             ACTION_START -> handleStart(intent)
         }
         return START_NOT_STICKY
@@ -170,6 +173,8 @@ class FxAudioService : LifecycleService() {
                     activeEffects = g.controller.activeChain().size,
                     routeLabel = g.routes.route.value.label,
                     bypass = g.controller.globals.value.bypass,
+                    drumMachineBpm = if (g.drums.playing.value) g.drums.state.value.seq.bpm.toInt() else 0,
+                    drumVoices = g.drumPoll.value.voices,
                 )
                 if (content != lastContent) {
                     lastContent = content
@@ -187,6 +192,7 @@ class FxAudioService : LifecycleService() {
 
     /** Engine died: release, tell the UI, leave a dismissible notice and stop the foreground service. */
     private fun fail(reason: String) {
+        stopDrumMachine()
         releaseCurrent()
         AudioRuntime.update(RuntimeState(running = false, error = reason))
         postStoppedNotice(reason)
@@ -208,7 +214,11 @@ class FxAudioService : LifecycleService() {
         stopSelf()
     }
 
+    /** The drum machine must not resume by itself the next time the engine starts (not called on a source switch). */
+    private fun stopDrumMachine() { runCatching { graph.drums.stop() } }
+
     override fun onDestroy() {
+        stopDrumMachine()
         releaseCurrent()
         if (AudioRuntime.state.value.running) AudioRuntime.update(RuntimeState(running = false))
         super.onDestroy()

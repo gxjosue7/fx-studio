@@ -14,6 +14,8 @@ object EngineNotificationText {
         activeEffects: Int,
         routeLabel: String,
         bypass: Boolean,
+        drumMachineBpm: Int = 0,  // > 0 while the drum machine is playing
+        drumVoices: Int = 0,
     ): NotificationContent {
         if (status.failed) {
             return NotificationContent("FX Studio · Áudio interrompido",
@@ -26,7 +28,11 @@ object EngineNotificationText {
             return NotificationContent("FX Studio · Iniciando…", source?.label ?: "", NotificationContent.State.STARTING)
         }
         val what = when (source) {
-            SourceKind.PADS -> "Modo Independente · " + plural(status.padsActive, "pad tocando", "pads tocando")
+            SourceKind.PADS -> "Modo Independente · " + when {
+                drumMachineBpm > 0 -> "Drum Machine $drumMachineBpm BPM" + if (status.padsActive > 0) " + " + plural(status.padsActive, "pad", "pads") else ""
+                drumVoices > 0 && status.padsActive == 0 -> "Drums tocando"
+                else -> plural(status.padsActive, "pad tocando", "pads tocando")
+            }
             SourceKind.CAPTURE -> "Captura · " + plural(activeEffects, "efeito", "efeitos")
             SourceKind.MIC -> "Microfone · " + plural(activeEffects, "efeito", "efeitos")
             SourceKind.TEST -> "Sinal de teste · " + plural(activeEffects, "efeito", "efeitos")

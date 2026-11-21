@@ -31,6 +31,13 @@ import kotlinx.coroutines.launch
 class MainActivity : ComponentActivity() {
     private val navRequest = MutableStateFlow<Tab?>(null)
     private var afterPermissions: ((Boolean) -> Unit)? = null
+    private var afterAudioPick: ((android.net.Uri) -> Unit)? = null
+
+    // Storage Access Framework: the user picks one audio file; no storage permission is needed.
+    private val audioPicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        uri?.let { afterAudioPick?.invoke(it) }
+        afterAudioPick = null
+    }
 
     private val projectionLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
         if (res.resultCode == RESULT_OK && res.data != null) {
@@ -58,6 +65,11 @@ class MainActivity : ComponentActivity() {
             openNotificationSettings = ::openNotificationSettings,
             share = ::shareText,
             openSpotify = ::openSpotify,
+            pickAudio = { cb ->
+                afterAudioPick = cb
+                runCatching { audioPicker.launch(arrayOf("audio/*")) }
+                    .onFailure { Toast.makeText(this, "Nenhum seletor de arquivos disponível", Toast.LENGTH_SHORT).show() }
+            },
         )
         graph.requestPadsEngineHandler = { startSource(SourceKind.PADS) }
         setContent { FxTheme { AppRoot(graph, actions, navRequest) } }
