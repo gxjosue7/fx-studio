@@ -67,7 +67,7 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
-private enum class LabTab(val label: String) { A("Modo A"), B("Modo B"), C("Modo C"), MATRIX("Matriz"), ENGINE("Motor") }
+private enum class LabTab(val label: String) { A("A"), B("B"), C("C"), MATRIX("Matriz"), ENGINE("Motor") }
 
 fun verdictColor(v: Verdict?): Color = when (v) {
     Verdict.PASS -> Fx.Green
@@ -87,7 +87,9 @@ fun LabScreen(graph: AppGraph, actions: UiActions) {
                 color = Fx.TextDim, style = MaterialTheme.typography.bodySmall)
             Spacer(Modifier.height(8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                LabTab.entries.forEach { t -> GlowButton(t.label, tab == t, Fx.Cyan, Modifier.weight(1f)) { tab = t } }
+                LabTab.entries.forEach { t ->
+                    GlowButton(t.label, tab == t, Fx.Cyan, Modifier.weight(if (t.label.length == 1) 0.7f else 1.3f)) { tab = t }
+                }
             }
         }
         when (tab) {

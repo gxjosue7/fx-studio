@@ -50,16 +50,24 @@ import com.fxstudio.app.validation.Compatibility
 import com.fxstudio.app.validation.LabMode
 import kotlin.math.roundToInt
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun EffectSheet(graph: AppGraph, def: EffectDef, onDismiss: () -> Unit) {
+    val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheet, containerColor = Fx.Panel, contentColor = Fx.Text) {
+        EffectSheetContent(graph, def)
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun EffectSheetContent(graph: AppGraph, def: EffectDef) {
     val c = graph.controller
     val effects by c.effects.collectAsState()
     val s = effects[def.id] ?: EffectState()
     val col = Fx.category(FxCategory.of(def.category))
-    val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val haptics = LocalHaptics.current
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheet, containerColor = Fx.Panel, contentColor = Fx.Text) {
+    run {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp).navigationBarsPadding()) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
@@ -129,7 +137,7 @@ fun EffectSheet(graph: AppGraph, def: EffectDef, onDismiss: () -> Unit) {
             Text("Arraste o knob para cima/baixo · toque duplo restaura o padrão.", color = Fx.TextFaint, style = MaterialTheme.typography.bodySmall)
             Spacer(Modifier.height(12.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                GlowButton("Antes na cadeia", false, Fx.Electric, Modifier.weight(1f), Icons.Rounded.ChevronLeft) { c.moveInChain(def.id, -1) }
+                GlowButton("Antes", false, Fx.Electric, Modifier.weight(1f), Icons.Rounded.ChevronLeft) { c.moveInChain(def.id, -1) }
                 GlowButton("Depois", false, Fx.Electric, Modifier.weight(1f), Icons.Rounded.ChevronRight) { c.moveInChain(def.id, 1) }
                 GlowButton("Padrões", false, Fx.Amber, Modifier.weight(1f), Icons.Rounded.RestartAlt) { c.resetParams(def.id) }
             }

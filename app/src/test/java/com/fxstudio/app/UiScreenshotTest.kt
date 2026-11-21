@@ -1,0 +1,109 @@
+package com.fxstudio.app
+
+import android.app.Application
+import android.graphics.Bitmap
+import androidx.compose.ui.test.hasText
+import androidx.activity.ComponentActivity
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import com.fxstudio.app.ui.EffectSheetContent
+import com.fxstudio.app.ui.theme.Fx
+import androidx.compose.ui.test.performClick
+import androidx.test.core.app.ApplicationProvider
+import com.fxstudio.app.state.ActivationMode
+import com.fxstudio.app.ui.AppRoot
+import com.fxstudio.app.ui.Tab
+import com.fxstudio.app.ui.UiActions
+import com.fxstudio.app.ui.theme.FxTheme
+import kotlinx.coroutines.flow.MutableStateFlow
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import java.io.File
+
+/**
+ * Renders the real Compose UI (no device needed) and saves PNG screenshots to
+ * app/build/screenshots/. It also proves every screen composes without crashing.
+ * Redmi Note 13 4G: 1080×2400 px, ~393×873 dp.
+ */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [35], application = Application::class, qualifiers = "w393dp-h873dp-xxhdpi")
+class UiScreenshotTest {
+    @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
+
+    private val outDir = File("build/screenshots").apply { mkdirs() }
+    private val actions = UiActions({}, {}, { it(false) }, {}, {})
+
+    private fun graph(): AppGraph {
+        val g = AppGraph(ApplicationProvider.getApplicationContext(), loadCatalog())
+        g.controller.toggle("echo")
+        g.controller.toggle("hall_reverb")
+        g.controller.toggle("flanger")
+        g.controller.toggle("low_pass")
+        g.controller.toggleFavorite("echo")
+        g.controller.toggleFavorite("tape_stop")
+        g.controller.toggleFavorite("dj_filter")
+        g.controller.setMode("tape_stop", ActivationMode.HOLD)
+        return g
+    }
+
+    /** Draws the activity's root view into a bitmap (Robolectric native graphics). */
+    private fun shot(name: String) {
+        compose.waitForIdle()
+        val view = compose.activity.window.decorView
+        val bmp = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
+        view.draw(android.graphics.Canvas(bmp))
+        File(outDir, "$name.png").outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        assertTrue(bmp.width > 0 && bmp.height > 0)
+    }
+
+    private fun render(tab: Tab?, g: AppGraph = graph()) {
+        val nav = MutableStateFlow(tab)
+        compose.setContent { FxTheme { AppRoot(g, actions, nav) } }
+    }
+
+    @Test fun rack() { render(Tab.RACK); shot("01-rack") }
+
+    @Config(qualifiers = "w393dp-h2600dp-xxhdpi")
+    @Test fun rackFull() { render(Tab.RACK); shot("02-rack-longa") }
+
+    @Config(qualifiers = "w393dp-h1150dp-xxhdpi")
+    @Test fun effectSheet() {
+        val g = graph()
+        compose.setContent { FxTheme { Box(Modifier.background(Fx.Panel)) { EffectSheetContent(g, g.controller.def("echo")!!) } } }
+        shot("03-parametros-echo")
+    }
+
+    @Config(qualifiers = "w393dp-h1150dp-xxhdpi")
+    @Test fun effectSheetPhaser() {
+        val g = graph()
+        compose.setContent { FxTheme { Box(Modifier.background(Fx.Panel)) { EffectSheetContent(g, g.controller.def("auto_filter")!!) } } }
+        shot("03b-parametros-auto-filter")
+    }
+
+    @Test fun presets() { render(Tab.PRESETS); shot("04-presets") }
+
+    @Test fun direct() { render(Tab.DIRECT); shot("05-direto") }
+
+    @Config(qualifiers = "w393dp-h1700dp-xxhdpi")
+    @Test fun labModeB() {
+        val g = graph()
+        g.lab.newRun(com.fxstudio.app.validation.LabMode.B_REPLACE)
+        render(Tab.LAB, g)
+        compose.onNode(hasText("B")).performClick()
+        shot("06-validacao-modo-b")
+    }
+
+    @Test fun labMatrix() {
+        render(Tab.LAB)
+        compose.onNode(hasText("Matriz")).performClick()
+        shot("07-matriz")
+    }
+}

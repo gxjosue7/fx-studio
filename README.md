@@ -1,0 +1,69 @@
+# FX Studio
+
+Processador de efeitos de áudio em tempo real para Android (Kotlin + Jetpack Compose + C++/Oboe), com **60 efeitos DSP reais**, controle individual, combinação simultânea em cadeia configurável, modos **Toggle/Hold**, presets e um **laboratório de validação** para medir no aparelho o que realmente chega à caixa Bluetooth.
+
+> **Sobre o Spotify, sem rodeios:** o Android não oferece a apps comuns uma forma de colocar DSP próprio *no lugar* do áudio de outro app. O FX Studio implementa as três aproximações legítimas (captura paralela, captura com substituição e efeitos da plataforma na sessão do Spotify) e um protocolo que mede qual delas funciona no seu Redmi com a sua JBL. Detalhes, fontes e critérios em [`docs/SPOTIFY_COMPATIBILITY.md`](docs/SPOTIFY_COMPATIBILITY.md). A validação no aparelho está **pendente**: siga [`docs/VALIDACAO_REDMI.md`](docs/VALIDACAO_REDMI.md).
+
+## Entregas
+
+| Arquivo | Uso |
+|---|---|
+| `entregas/FX-Studio-release.apk` | Versão otimizada (R8), assinada com a chave do projeto. **Recomendada.** |
+| `entregas/FX-Studio-debug.apk` | Versão de depuração (maior; usada nos testes instrumentados). |
+
+As duas usam o mesmo pacote (`com.fxstudio.app`), mas chaves diferentes: para trocar de uma para a outra, desinstale antes.
+
+## Instalação no celular (Redmi / HyperOS)
+
+1. Copie o APK para o celular: cabo USB (pasta *Download*), Google Drive, Telegram/WhatsApp para você mesmo, ou baixe direto do link recebido.
+2. No celular, abra o arquivo pelo app **Arquivos** (ou pela notificação de download).
+3. Na primeira vez, o HyperOS pede para **permitir a instalação de apps desta fonte**: *Configurações › Permitir desta fonte*. Volte e toque em **Instalar**.
+4. Se aparecer o aviso de verificação de segurança da Xiaomi/Google Play Protect, escolha **Instalar mesmo assim**. O app não é da Play Store, por isso o aviso.
+5. Abra o **FX Studio** e conceda **Microfone** (necessário para captura e validação) e **Notificações** (serviço de áudio em primeiro plano).
+
+## Uso rápido
+
+1. Conecte a JBL. Toque música no Spotify.
+2. FX Studio → aba **Efeitos** → fonte **Captura** → escolha a saída:
+   - **Paralela**: o Spotify continua tocando e o FX Studio adiciona só ecos/reverbs.
+   - **Completa**: silencie o Spotify no volume por app do HyperOS e ouça a versão processada.
+3. **INICIAR CAPTURA** → autorize ("tela inteira").
+4. Toque nos pads para ligar efeitos (vários ao mesmo tempo). O ícone ⚙ abre os parâmetros. Em **HOLD**, o efeito fica ativo só enquanto o dedo estiver pressionado.
+5. **BYPASS** e **ALL OFF** ficam sempre no rodapé.
+6. Para testar sem outro app, use a fonte **Teste** (sinal interno) ou **Microfone**.
+7. Aba **Direto**: efeitos da plataforma na sessão do player (Modo C).
+8. Aba **Validação**: protocolos A/B/C, matriz efeito × modo e diagnóstico/benchmark do motor.
+
+## Compilar a partir do código
+
+Requisitos: Android Studio recente (ou só o SDK), **compileSdk 36**, **NDK 27.3.13750724**, **CMake 3.22.1**, JDK 17+.
+
+```bash
+./gradlew assembleDebug          # app/build/outputs/apk/debug/
+./gradlew assembleRelease        # usa keystore.properties se existir; senão, assina com a chave debug
+./gradlew testDebugUnitTest      # testes JVM + renderização da UI (screenshots em app/build/screenshots)
+./gradlew connectedDebugAndroidTest   # no aparelho, via USB
+cd native-tests && cmake -S . -B build -G Ninja && ninja -C build && ./build/dsp_tests   # suíte DSP no host
+```
+
+Assinatura de release: crie `keystore.properties` na raiz com `storeFile`, `storePassword`, `keyAlias` e `keyPassword`. A chave usada no APK entregue foi gerada para este projeto; guarde-a se quiser publicar atualizações por cima do mesmo app.
+
+## Stack
+
+Kotlin 2.2 · Jetpack Compose (BOM 2025.12) · Material 3 · Coroutines · kotlinx.serialization · C++17 · **Oboe 1.10** (AAudio/OpenSL ES) · JNI · AGP 8.13 · Gradle 8.14 · minSdk 29 (exigido pelo AudioPlaybackCapture) · targetSdk 36.
+
+## Documentação
+
+- [`docs/SPOTIFY_COMPATIBILITY.md`](docs/SPOTIFY_COMPATIBILITY.md): investigação, limitações comprovadas, modos A/B/C e critérios.
+- [`docs/VALIDACAO_REDMI.md`](docs/VALIDACAO_REDMI.md): protocolo reproduzível no aparelho e tabela de resultados.
+- [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md): motor em tempo real, threading, cadeia, extensibilidade.
+- [`docs/EFFECTS.md`](docs/EFFECTS.md): os 60 efeitos, parâmetros e compatibilidade por modo.
+- [`docs/TESTING.md`](docs/TESTING.md): o que foi testado, resultados e o que está pendente.
+- [`docs/screenshots/`](docs/screenshots/): telas renderizadas a partir do código real.
+
+## Limitações conhecidas
+
+- Efeitos no áudio do Spotify dependem do modo aprovado no laboratório (ver relatório). No Modo A só funcionam efeitos aditivos. No Modo C só os efeitos da plataforma.
+- A latência do Bluetooth (tipicamente 150–250 ms) soma-se a tudo que o FX Studio toca. O laboratório mede o valor real.
+- Pitch Shifter/Harmonizer/Octaver usam deslocamento por delay granular: baixa CPU e latência, com artefatos típicos de "harmonizer" em material polifônico. O Robot usa STFT (latência de ~21 ms). A modulação do Modo Direto é em taxa de controle (~30 Hz).
+- A captura exige o consentimento do Android a cada sessão (Android 14+) e mostra o indicador de gravação de tela da Xiaomi.

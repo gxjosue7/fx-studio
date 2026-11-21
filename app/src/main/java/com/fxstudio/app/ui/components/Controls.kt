@@ -156,14 +156,24 @@ fun FxSlider(
 
 @Composable
 fun Led(on: Boolean, color: Color = Fx.Green, pulsing: Boolean = false, size: Dp = 8.dp) {
+    // Only pulsing LEDs own an infinite animation: idle LEDs must not keep the UI redrawing (battery).
+    if (on && pulsing) PulsingLed(color, size) else LedDot(if (on) color else Fx.Line, on, size)
+}
+
+@Composable
+private fun PulsingLed(color: Color, size: Dp) {
     val t = rememberInfiniteTransition(label = "led")
     val a by t.animateFloat(0.35f, 1f, infiniteRepeatable(tween(520), RepeatMode.Reverse), label = "ledA")
-    val c = if (on) color.copy(alpha = if (pulsing) a else 1f) else Fx.Line
+    LedDot(color.copy(alpha = a), true, size)
+}
+
+@Composable
+private fun LedDot(c: Color, lit: Boolean, size: Dp) {
     Box(
         Modifier
             .size(size)
             .clip(CircleShape)
-            .background(if (on) Brush.radialGradient(listOf(Color.White.copy(alpha = 0.7f), c)) else Brush.radialGradient(listOf(c, c))),
+            .background(if (lit) Brush.radialGradient(listOf(Color.White.copy(alpha = 0.7f), c)) else Brush.radialGradient(listOf(c, c))),
     )
 }
 
@@ -211,7 +221,8 @@ fun GlowButton(
             Icon(icon, null, tint = if (active) color else Fx.TextDim, modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(6.dp))
         }
-        Text(text, color = if (active) Color.White else Fx.Text, fontWeight = FontWeight.Bold, fontSize = 12.sp, letterSpacing = 1.sp, maxLines = 1)
+        Text(text, color = if (active) Color.White else Fx.Text, fontWeight = FontWeight.Bold, fontSize = 12.sp, letterSpacing = 0.6.sp,
+            maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 

@@ -392,43 +392,7 @@ class LabEngine(
     }
 
     // ------------------------------------------------------------------ verdict & report
-    fun verdict(r: LabRun): Pair<Verdict, String> {
-        val a = r.answers
-        fun step(id: String) = r.steps[id]?.verdict
-        val reasons = mutableListOf<String>()
-        fun need(cond: Boolean, why: String) { if (!cond) reasons += why }
-        if (LabProtocol.questions.any { it.id !in a }) return Verdict.INFO to "Incompleto: responda o questionário após a escuta guiada."
-        need(a["q_continuous"] == Answer.YES, "a música do Spotify foi interrompida")
-        need(a["q_audible"] == Answer.YES, "os efeitos não foram claramente audíveis na JBL")
-        need(a["q_realtime"] == Answer.YES, "ligar/desligar não respondeu em tempo real")
-        return when (r.mode) {
-            LabMode.A_PARALLEL -> {
-                need(step("capture_signal") == Verdict.PASS, "a captura não recebeu a música")
-                need(step("effect_audible") == Verdict.PASS, "o efeito não foi detectado no som da JBL")
-                if (reasons.isEmpty()) Verdict.WARN to "PARCIAL: funciona apenas para efeitos aditivos (echo/delay/reverb). " +
-                    "O original continua tocando, então efeitos que transformam o som (filtros, distorção, pitch) causariam duplicação."
-                else Verdict.FAIL to "NÃO FUNCIONAL: ${reasons.joinToString("; ")}."
-            }
-            LabMode.B_REPLACE -> {
-                need(step("capture_signal") == Verdict.PASS, "a captura emudece junto com o Spotify")
-                need(step("duplication") == Verdict.PASS, "o original continua audível (duplicação medida)")
-                need(step("effect_audible") == Verdict.PASS, "a mudança do efeito não foi medida na JBL")
-                need(a["q_duplication"] == Answer.NO, "você ouviu duplicação")
-                if (reasons.isEmpty()) Verdict.PASS to "FUNCIONAL neste aparelho: o som da JBL é o processado pelo FX Studio, todos os efeitos disponíveis. " +
-                    "Latência extra: ${r.steps["latency"]?.details?.get("mediana_ms") ?: "?"} ms."
-                else Verdict.FAIL to "NÃO FUNCIONAL: ${reasons.joinToString("; ")}."
-            }
-            LabMode.C_DIRECT -> {
-                val viaSession = step("session") == Verdict.PASS && step("attach") == Verdict.PASS && step("effect_audible") == Verdict.PASS
-                val viaGlobal = step("global0") == Verdict.PASS
-                need(viaSession || viaGlobal, "não foi possível aplicar efeitos ao áudio do Spotify (sessão não anunciada / efeito não medido)")
-                need(a["q_duplication"] == Answer.NO, "você ouviu duplicação")
-                if (reasons.isEmpty()) Verdict.PASS to "FUNCIONAL ${if (viaSession) "na sessão do Spotify" else "via sessão global 0"}: " +
-                    "efeitos da plataforma no caminho original (somente filtros/reverb/tremolo/pan/graves/largura)."
-                else Verdict.FAIL to "NÃO FUNCIONAL: ${reasons.joinToString("; ")}."
-            }
-        }
-    }
+    fun verdict(r: LabRun): Pair<Verdict, String> = VerdictRules.evaluate(r)
 
     fun report(r: LabRun, catalog: Catalog): String {
         val fmt = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
@@ -481,7 +445,7 @@ class LabEngine(
     fun save(r: LabRun, catalog: Catalog): File {
         val dir = File(context.filesDir, "reports").apply { mkdirs() }
         val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date(r.startedAtMs))
-        File(dir, "validacao-${r.mode.code}-$stamp.json").writeText(Json { prettyPrint = true }.encodeToString(LabRun.serializer(), r))
+        File(dir, "validacao-${r.mode.code}-$stamp.json").writeText(reportJson.encodeToString(LabRun.serializer(), r))
         val md = File(dir, "validacao-${r.mode.code}-$stamp.md")
         md.writeText(report(r, catalog))
         return md
@@ -509,6 +473,8 @@ class LabEngine(
     )
 
     companion object {
+        private val reportJson = Json { prettyPrint = true }
+
         fun directLabel(id: String) = when (id) {
             "d_lowpass" -> "Low Pass (direto)"
             "d_highpass" -> "High Pass (direto)"
@@ -521,5 +487,3 @@ class LabEngine(
     }
 }
 
-@Suppress("unused")
-private fun sqrtSafe(x: Double) = sqrt(max(0.0, x))

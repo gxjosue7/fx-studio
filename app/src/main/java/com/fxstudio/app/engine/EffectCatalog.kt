@@ -25,7 +25,8 @@ data class ParamDef(
     fun fromNormalized(t: Float): Float {
         val c = t.coerceIn(0f, 1f)
         val v = if (isLog && min > 0f) exp(ln(min) + (ln(max) - ln(min)) * c) else min + (max - min) * c
-        return if (isInt || isChoice) v.roundToInt().toFloat().coerceIn(min, max) else v
+        // coerceIn: exp(ln(max)) can exceed max by a float ulp.
+        return (if (isInt || isChoice) v.roundToInt().toFloat() else v).coerceIn(min, max)
     }
 
     fun toNormalized(v: Float): Float {

@@ -34,7 +34,7 @@ import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PowerSettingsNew
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.ScreenShare
+import androidx.compose.material.icons.automirrored.rounded.ScreenShare
 import androidx.compose.material.icons.rounded.Speaker
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.StarBorder
@@ -122,8 +122,10 @@ fun RackScreen(graph: AppGraph, actions: UiActions) {
     val favorites = defs.filter { effects[it.id]?.favorite == true }
     val chain = order.filter { effects[it]?.enabled == true }
 
+    Column {
     LazyVerticalGrid(
         columns = GridCells.Fixed(3),
+        modifier = Modifier.weight(1f),
         contentPadding = PaddingValues(12.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -188,8 +190,33 @@ fun RackScreen(graph: AppGraph, actions: UiActions) {
         }
         item(span = { GridItemSpan(maxLineSpan) }) { Spacer(Modifier.height(24.dp)) }
     }
+    QuickBar(graph, chain.size)
+    }
 
     openId?.let { id -> graph.controller.def(id)?.let { EffectSheet(graph, it) { openId = null } } }
+}
+
+/** Always-visible live controls (bottom of the rack): bypass and all-off must never be a scroll away. */
+@Composable
+private fun QuickBar(graph: AppGraph, activeCount: Int) {
+    val c = graph.controller
+    val g by c.globals.collectAsState()
+    val status by graph.status.collectAsState()
+    val haptics = LocalHaptics.current
+    Row(
+        Modifier.fillMaxWidth().background(Fx.Panel).border(1.dp, Fx.Line).padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Led(status.running, Fx.Green, size = 9.dp)
+        Column(Modifier.weight(1f)) {
+            Text("$activeCount ativos", color = Fx.Text, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+            PeakMeter(status.outPeak, "OUT")
+        }
+        GlowButton("BYPASS", g.bypass, Fx.Amber, icon = Icons.Rounded.PowerSettingsNew) {
+            c.updateGlobals { it.copy(bypass = !it.bypass) }; haptics.strong()
+        }
+        GlowButton("ALL OFF", false, Fx.Red) { c.allOff(); haptics.strong() }
+    }
 }
 
 @Composable
@@ -212,7 +239,7 @@ private fun Header(graph: AppGraph) {
         }
         Spacer(Modifier.height(8.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            val srcIcon = when (runtime.source) { SourceKind.CAPTURE -> Icons.Rounded.ScreenShare; SourceKind.MIC -> Icons.Rounded.Mic; else -> Icons.Rounded.PlayArrow }
+            val srcIcon = when (runtime.source) { SourceKind.CAPTURE -> Icons.AutoMirrored.Rounded.ScreenShare; SourceKind.MIC -> Icons.Rounded.Mic; else -> Icons.Rounded.PlayArrow }
             StatusChip(runtime.source?.label ?: "Sem fonte", if (runtime.running) Fx.Cyan else Fx.TextFaint, srcIcon)
             StatusChip(route.label, if (route.bluetooth) Fx.Electric else Fx.TextDim, if (route.bluetooth) Icons.Rounded.Bluetooth else Icons.Rounded.Speaker)
         }
@@ -239,9 +266,17 @@ private fun Transport(graph: AppGraph, actions: UiActions) {
     val settings by graph.controller.settings.collectAsState()
     var selected by rememberSaveable { mutableStateOf(SourceKind.CAPTURE) }
     val haptics = LocalHaptics.current
+    var expanded by rememberSaveable { mutableStateOf(true) }
     Panel(Modifier.fillMaxWidth()) {
         Column {
-            SectionLabel("Fonte de áudio")
+            SectionLabel("Fonte de áudio") {
+                Text(if (expanded) "recolher ▴" else "expandir ▾", color = Fx.Cyan, style = MaterialTheme.typography.labelMedium,
+                    modifier = Modifier.clickable { expanded = !expanded }.padding(4.dp))
+            }
+            if (!expanded) {
+                CompactTransport(runtime.running, selected, actions, settings.testSignal)
+                return@Column
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 listOf(SourceKind.CAPTURE to "Captura", SourceKind.MIC to "Microfone", SourceKind.TEST to "Teste").forEach { (k, label) ->
                     GlowButton(label, selected == k, Fx.Cyan, Modifier.weight(1f)) { selected = k; haptics.tick() }
@@ -251,7 +286,7 @@ private fun Transport(graph: AppGraph, actions: UiActions) {
             Text(
                 when (selected) {
                     SourceKind.CAPTURE -> "Captura o que outros apps (ex.: Spotify) estão tocando. ATENÇÃO: é uma cópia — o original continua tocando. " +
-                        "Use a saída \"Paralela\" para echo/reverb, ou silencie o app de origem para a \"Completa\". Veja a aba Validação."
+                        "Saída PARALELA: toca só o que o efeito acrescenta (echo/reverb). Saída COMPLETA: toca a música processada (silencie o app de origem). Veja a aba Validação."
                     SourceKind.MIC -> "Processa o microfone do celular em tempo real (use fone para evitar microfonia)."
                     SourceKind.TEST -> "Sinal de teste INTERNO gerado pelo app (não é o Spotify) — para testar os efeitos."
                 },
@@ -271,10 +306,10 @@ private fun Transport(graph: AppGraph, actions: UiActions) {
             if (selected == SourceKind.CAPTURE) {
                 Spacer(Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    GlowButton("Saída paralela (só efeito)", globals.parallel, Fx.Violet, Modifier.weight(1f)) {
+                    GlowButton("Paralela", globals.parallel, Fx.Violet, Modifier.weight(1f)) {
                         graph.controller.updateGlobals { it.copy(parallel = true) }
                     }
-                    GlowButton("Saída completa", !globals.parallel, Fx.Violet, Modifier.weight(1f)) {
+                    GlowButton("Completa", !globals.parallel, Fx.Violet, Modifier.weight(1f)) {
                         graph.controller.updateGlobals { it.copy(parallel = false) }
                     }
                 }
@@ -311,6 +346,21 @@ private fun Transport(graph: AppGraph, actions: UiActions) {
 }
 
 @Composable
+private fun CompactTransport(running: Boolean, selected: SourceKind, actions: UiActions, testSignal: Int) {
+    val haptics = LocalHaptics.current
+    GlowButton(
+        if (running) "PARAR MOTOR" else "INICIAR (${selected.label})", running, if (running) Fx.Red else Fx.Green, Modifier.fillMaxWidth(),
+        icon = if (running) Icons.Rounded.Stop else Icons.Rounded.PlayArrow,
+    ) {
+        haptics.strong()
+        if (running) actions.stopEngine() else {
+            if (selected == SourceKind.TEST && NativeEngine.loaded) NativeEngine.nativeSetTestMode(testSignal)
+            actions.startSource(selected)
+        }
+    }
+}
+
+@Composable
 private fun GlobalPanel(graph: AppGraph) {
     val c = graph.controller
     val g by c.globals.collectAsState()
@@ -323,10 +373,12 @@ private fun GlobalPanel(graph: AppGraph) {
     }
     val clipping = System.currentTimeMillis() - clipAt < 900
     val haptics = LocalHaptics.current
+    var expanded by rememberSaveable { mutableStateOf(true) }
     Panel(Modifier.fillMaxWidth()) {
         Column {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("MASTER", color = Fx.TextDim, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                Text(if (expanded) "▴" else "▾", color = Fx.Cyan, modifier = Modifier.clickable { expanded = !expanded }.padding(horizontal = 8.dp))
                 Led(clipping, Fx.Red, size = 9.dp)
                 Spacer(Modifier.width(4.dp))
                 Text("CLIP", color = if (clipping) Fx.Red else Fx.TextFaint, style = MaterialTheme.typography.labelSmall)
@@ -338,6 +390,7 @@ private fun GlobalPanel(graph: AppGraph) {
             PeakMeter(status.inPeak, "IN")
             Spacer(Modifier.height(4.dp))
             PeakMeter(status.outPeak, "OUT")
+            if (!expanded) return@Column
             Spacer(Modifier.height(10.dp))
             FxSlider((g.masterDb + 30f) / 36f, { v -> c.updateGlobals { it.copy(masterDb = v * 36f - 30f) } }, "Master Volume",
                 "%+.1f dB".format(g.masterDb), Fx.Electric, onReset = { c.updateGlobals { it.copy(masterDb = 0f) } })

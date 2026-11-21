@@ -54,10 +54,10 @@ object NativeBridge : EngineBridge {
 }
 
 /** Manual dependency graph (small app: no DI framework needed). */
-class AppGraph(app: Application) {
+class AppGraph(app: Application, catalogOverride: Catalog? = null) {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     val nativeOk = NativeEngine.load()
-    val catalog: Catalog = if (nativeOk) Catalog.parse(NativeEngine.nativeCatalog()) else Catalog(1, emptyList())
+    val catalog: Catalog = catalogOverride ?: if (nativeOk) Catalog.parse(NativeEngine.nativeCatalog()) else Catalog(1, emptyList())
     private val store = StateStore(File(app.filesDir, "state.json"), scope)
     val controller = FxController(catalog, NativeBridge, store.load(), store::save)
     val presets = PresetRepository(File(app.filesDir, "presets.json"))

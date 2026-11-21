@@ -13,3 +13,5 @@
 /keystore.properties
 /keystore/
 /dist/
+/entregas/*.apk
+/entregas/assinatura/

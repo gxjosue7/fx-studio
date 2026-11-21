@@ -38,11 +38,13 @@ class RouteMonitor(context: Context) {
         override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) { _route.value = compute() }
     }
 
-    init { am.registerAudioDeviceCallback(callback, Handler(Looper.getMainLooper())) }
+    init { runCatching { am.registerAudioDeviceCallback(callback, Handler(Looper.getMainLooper())) } }
 
     fun refresh() { _route.value = compute() }
 
-    private fun compute(): OutputRoute {
+    private fun compute(): OutputRoute = runCatching { computeUnsafe() }.getOrDefault(OutputRoute("Desconhecido", OutputRoute.Kind.OTHER, false))
+
+    private fun computeUnsafe(): OutputRoute {
         val devices: List<AudioDeviceInfo> = if (Build.VERSION.SDK_INT >= 33) {
             val attrs = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build()
             am.getAudioDevicesForAttributes(attrs)
@@ -92,7 +94,7 @@ data class PlaybackInfo(
  */
 class PlaybackMonitor(context: Context) {
     private val am = context.getSystemService(AudioManager::class.java)
-    private val _info = MutableStateFlow(compute(am.activePlaybackConfigurations))
+    private val _info = MutableStateFlow(safeCompute())
     val info: StateFlow<PlaybackInfo> = _info.asStateFlow()
 
     private val callback = object : AudioManager.AudioPlaybackCallback() {
@@ -101,9 +103,11 @@ class PlaybackMonitor(context: Context) {
         }
     }
 
-    init { am.registerAudioPlaybackCallback(callback, Handler(Looper.getMainLooper())) }
+    init { runCatching { am.registerAudioPlaybackCallback(callback, Handler(Looper.getMainLooper())) } }
 
-    fun refresh() { _info.value = compute(am.activePlaybackConfigurations) }
+    fun refresh() { _info.value = safeCompute() }
+
+    private fun safeCompute(): PlaybackInfo = runCatching { compute(am.activePlaybackConfigurations) }.getOrDefault(PlaybackInfo())
 
     private fun compute(configs: List<AudioPlaybackConfiguration>): PlaybackInfo {
         var active = 0
