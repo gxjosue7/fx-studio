@@ -25,9 +25,16 @@ data class EngineStatus(
     val xruns: Int = -1,
     val source: Int = 0,
     val micRunning: Boolean = false,
+    /** AudioDeviceInfo id the output stream is actually routed to (-1 = unknown). */
+    val deviceId: Int = -1,
+    val restarting: Boolean = false,
+    /** The stream could not be reopened after a route change: the engine is NOT playing. */
+    val failed: Boolean = false,
+    val padsActive: Int = 0,
+    val sharedMode: Boolean = false,
 ) {
     companion object {
-        const val SIZE = 23
+        const val SIZE = 28
         fun from(a: FloatArray) = EngineStatus(
             running = a[0] > 0.5f,
             sampleRate = a[1].toInt(),
@@ -52,6 +59,11 @@ data class EngineStatus(
             xruns = a[20].toInt(),
             source = a[21].toInt(),
             micRunning = a[22] > 0.5f,
+            deviceId = a[23].toInt(),
+            restarting = a[24] > 0.5f,
+            failed = a[25] > 0.5f,
+            padsActive = a[26].toInt(),
+            sharedMode = a[27] > 0.5f,
         )
     }
 }

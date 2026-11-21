@@ -7,6 +7,7 @@
 #include <fstream>
 #include <set>
 #include <string>
+#include <atomic>
 #include <thread>
 #include <vector>
 
@@ -14,6 +15,8 @@
 #include "../app/src/main/cpp/dsp/DspCore.h"
 #include "../app/src/main/cpp/dsp/Effect.h"
 #include "../app/src/main/cpp/dsp/FxChain.h"
+#include "../app/src/main/cpp/dsp/PadBank.h"
+#include "../app/src/main/cpp/dsp/Sources.h"
 #include "../app/src/main/cpp/dsp/SpscRing.h"
 #include "../app/src/main/cpp/dsp/TestSignal.h"
 
@@ -685,8 +688,267 @@ static void testBenchmark() {
     std::printf("  host benchmark: %s\n", j.substr(p == std::string::npos ? 0 : p - 30).c_str());
 }
 
+
+// =============================================================================================
+// Independent Mode: sound sources and pads
+// =============================================================================================
+static void defaultsOf(int type, float* out) {
+    const auto& si = sourceRegistry()[(size_t)type];
+    for (int k = 0; k < SourceVoice::kMaxParams; ++k) out[k] = k < (int)si.params.size() ? si.params[(size_t)k].def : 0.0f;
+}
+
+static void testSources() {
+    const auto& reg = sourceRegistry();
+    CHECK(reg.size() == 16, "expected 16 sources, got %zu", reg.size());
+    std::set<std::string> ids;
+    for (const auto& s : reg) {
+        CHECK(ids.insert(s.id).second, "duplicate source %s", s.id);
+        CHECK((int)s.params.size() <= SourceVoice::kMaxParams, "%s too many params", s.id);
+        for (const auto& p : s.params) CHECK(p.def >= p.min && p.def <= p.max, "%s.%s default out of range", s.id, p.id);
+    }
+    for (float sr : {44100.0f, 48000.0f, 96000.0f}) {
+        for (size_t t = 0; t < reg.size(); ++t) {
+            float prm[4];
+            defaultsOf((int)t, prm);
+            SourceVoice v;
+            v.prepare(sr);
+            v.start((int)t, prm, false);
+            const int block = 256;
+            std::vector<float> l(block), r(block);
+            double energy = 0.0;
+            float peak = 0.0f;
+            bool finite = true;
+            int blocks = 0;
+            const int maxBlocks = (int)(20.0f * sr / block);
+            bool alive = true;
+            while (alive && blocks < maxBlocks) {
+                alive = v.render(l.data(), r.data(), block);
+                for (int i = 0; i < block; ++i) {
+                    if (!std::isfinite(l[i]) || !std::isfinite(r[i])) finite = false;
+                    peak = std::max(peak, std::max(std::fabs(l[i]), std::fabs(r[i])));
+                    if (blocks * block < (int)(0.5f * sr)) energy += (double)l[i] * l[i];
+                }
+                ++blocks;
+                if (reg[t].sustained && blocks * block > (int)(3.0f * sr)) break;
+            }
+            const double rms = 10.0 * std::log10(energy / (0.5 * sr) + 1e-30);
+            CHECK(finite, "%s @%.0f non-finite", reg[t].id, sr);
+            CHECK(peak <= 1.2f, "%s @%.0f peak %.2f", reg[t].id, sr, peak);
+            CHECK(rms > -50.0, "%s @%.0f nearly silent (%.1f dB)", reg[t].id, sr, rms);
+            if (reg[t].sustained) {
+                CHECK(v.active(), "%s @%.0f sustained source stopped by itself", reg[t].id, sr);
+                v.release();
+                int b2 = 0;
+                while (v.render(l.data(), r.data(), block) && b2 < (int)(1.0f * sr / block)) ++b2;
+                CHECK(!v.active(), "%s @%.0f did not stop after release", reg[t].id, sr);
+            } else {
+                CHECK(!alive, "%s @%.0f one-shot never finished", reg[t].id, sr);
+            }
+        }
+    }
+    // HOLD: lifting the finger chokes a one-shot quickly; hold-sustaining sources outlive their length.
+    {
+        float prm[4];
+        const int kick = findSource("kick");
+        defaultsOf(kick, prm);
+        SourceVoice v;
+        v.prepare(48000.0f);
+        v.start(kick, prm, true);
+        std::vector<float> l(256), r(256);
+        v.render(l.data(), r.data(), 256);
+        v.release();
+        int b = 0;
+        while (v.render(l.data(), r.data(), 256)) ++b;
+        CHECK(b * 256 < (int)(0.06f * 48000.0f), "hold release took %d blocks", b);
+
+        const int horn = findSource("airhorn");
+        defaultsOf(horn, prm);
+        prm[1] = 0.3f;  // natural length 0.3 s
+        v.start(horn, prm, true);
+        for (int i = 0; i < (int)(1.5f * 48000.0f / 256); ++i) v.render(l.data(), r.data(), 256);
+        CHECK(v.active(), "air horn in HOLD should sustain while held");
+        v.release();
+        b = 0;
+        while (v.render(l.data(), r.data(), 256) && b < 1000) ++b;
+        CHECK(!v.active(), "air horn did not stop after release");
+    }
+    // Live parameters: changing the siren pitch while it plays changes the sound.
+    {
+        float prm[4];
+        const int siren = findSource("siren");
+        defaultsOf(siren, prm);
+        prm[2] = 0.1f;  // shallow sweep
+        SourceVoice v;
+        v.prepare(48000.0f);
+        v.start(siren, prm, false);
+        Stereo a((size_t)48000), b((size_t)48000);
+        v.render(a.l.data(), a.r.data(), (int)a.size());
+        prm[0] = 1400.0f;
+        v.setParams(prm);
+        v.render(b.l.data(), b.r.data(), (int)b.size());
+        const float fa = dominantHz(a.l.data(), a.size(), 48000.0f), fb = dominantHz(b.l.data(), b.size(), 48000.0f);
+        CHECK(fb > fa * 1.6f, "live pitch change ineffective: %.0f -> %.0f Hz", fa, fb);
+    }
+}
+
+static void renderBank(PadBank& bank, Stereo& out, bool bypass = false) {
+    for (size_t off = 0; off < out.size(); off += 256) {
+        const int n = (int)std::min<size_t>(256, out.size() - off);
+        bank.render(out.l.data() + off, out.r.data() + off, n, bypass, 1.0f);
+    }
+}
+
+static void testPads() {
+    const float sr = 48000.0f;
+    const auto& reg = effectRegistry();
+    // Every effect works as a pad: wet output differs from the dry source.
+    {
+        int silentFx = 0;
+        for (size_t e = 0; e < reg.size(); ++e) {
+            PadBank wet, dry;
+            wet.prepare(sr);
+            dry.prepare(sr);
+            CHECK(wet.configure((int)e) && dry.configure((int)e), "configure failed for %s", reg[e].id);
+            wet.trigger((int)e);
+            dry.trigger((int)e);
+            Stereo a((size_t)(2.5f * sr)), b((size_t)(2.5f * sr));
+            renderBank(wet, a, false);
+            renderBank(dry, b, true);
+            float pk = 0;
+            CHECK(allFinite(a, 8.0f, &pk), "pad %s unstable (peak %.2f)", reg[e].id, pk);
+            std::vector<float> d(a.size());
+            for (size_t i = 0; i < a.size(); ++i) d[i] = a.l[i] - b.l[i] + a.r[i] - b.r[i];
+            const double diff = rmsDb(d.data(), d.size()) - rmsDb(b.l.data(), b.size());
+            if (diff <= -30.0) { ++silentFx; std::printf("  pad %s: effect barely audible (%.1f dB)\n", reg[e].id, diff); }
+            CHECK(rmsDb(a.l.data(), a.size()) > -55.0, "pad %s silent", reg[e].id);
+        }
+        CHECK(silentFx == 0, "%d effect pads without audible processing", silentFx);
+    }
+    // Bypass plays exactly the dry source of the pad.
+    {
+        PadBank a, b;
+        a.prepare(sr);
+        b.prepare(sr);
+        const int echo = findEffect("echo");
+        a.configure(echo);
+        const int vocalPad = b.firstSourcePad() + findSource("vocal");
+        a.trigger(echo);
+        b.trigger(vocalPad);
+        Stereo x((size_t)sr), y((size_t)sr);
+        renderBank(a, x, true);
+        renderBank(b, y, true);
+        float maxErr = 0;
+        for (size_t i = 0; i < x.size(); ++i) maxErr = std::max(maxErr, std::fabs(x.l[i] - y.l[i]));
+        CHECK(maxErr < 1e-5f, "bypassed effect pad != dry source (%g)", maxErr);
+    }
+    // TOGGLE: one-shot ends by itself (tail included); second tap stops; HOLD: release stops.
+    {
+        PadBank bank;
+        bank.prepare(sr);
+        const int expl = bank.firstSourcePad() + findSource("explosion");
+        bank.trigger(expl);
+        Stereo s((size_t)(0.2f * sr));
+        renderBank(bank, s);
+        CHECK(bank.state(expl) == PadState::Playing, "explosion not playing after trigger");
+        Stereo longer((size_t)(7.0f * sr));
+        renderBank(bank, longer);
+        CHECK(bank.state(expl) == PadState::Idle, "explosion did not end by itself");
+
+        const int siren = bank.firstSourcePad() + findSource("siren");
+        bank.trigger(siren);
+        renderBank(bank, s);
+        CHECK(bank.state(siren) == PadState::Playing, "siren not playing");
+        bank.release(siren);
+        renderBank(bank, s);
+        CHECK(bank.state(siren) == PadState::Idle, "siren still playing after toggle-off");
+
+        bank.setHold(siren, true);
+        bank.trigger(siren);
+        renderBank(bank, s);
+        CHECK(bank.state(siren) == PadState::Playing, "hold siren not playing");
+        bank.release(siren);
+        renderBank(bank, s);
+        CHECK(bank.state(siren) == PadState::Idle, "hold siren not stopped on release");
+    }
+    // Tails: a reverb pad keeps ringing after its source stops; All Off (cut) silences everything.
+    {
+        PadBank bank;
+        bank.prepare(sr);
+        const int hall = findEffect("hall_reverb");
+        bank.configure(hall);
+        bank.trigger(hall);
+        Stereo s((size_t)(1.2f * sr));
+        renderBank(bank, s);
+        CHECK(bank.state(hall) == PadState::Tail, "hall pad should be in tail after the vocal ends (state %d)", (int)bank.state(hall));
+        Stereo t((size_t)(0.3f * sr));
+        renderBank(bank, t);
+        CHECK(rmsDb(t.l.data(), t.size()) > -50.0, "reverb tail missing");
+        bank.stopAll(true);
+        Stereo u((size_t)(0.1f * sr));
+        renderBank(bank, u);
+        CHECK(bank.activeCount() == 0, "All Off (cut) left %d pads active", bank.activeCount());
+        Stereo w((size_t)(0.1f * sr));
+        renderBank(bank, w);
+        float pk = 0;
+        allFinite(w, 1.0f, &pk);
+        CHECK(pk == 0.0f, "All Off (cut) not silent: %g", pk);
+    }
+    // All 76 pads at once, through the master stage: stable and limited.
+    {
+        PadBank bank;
+        bank.prepare(sr);
+        FxChain chain;
+        chain.prepare(sr);
+        for (int p = 0; p < bank.padCount(); ++p) { bank.configure(p); bank.trigger(p); }
+        Stereo s((size_t)(6.0f * sr));
+        const auto t0 = std::chrono::steady_clock::now();
+        for (size_t off = 0; off < s.size(); off += 256) {
+            bank.render(s.l.data() + off, s.r.data() + off, 256, false, 1.0f);
+            chain.processMaster(s.l.data() + off, s.r.data() + off, 256);
+        }
+        const double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+        float pk = 0;
+        CHECK(allFinite(s, 1.0f, &pk), "76 pads unstable (peak %.3f)", pk);
+        std::printf("  76 pads simultaneous: %.1f%% of one host core\n", 100.0 * secs / 6.0);
+    }
+    // Concurrency: a control thread hammers triggers/releases/params while audio renders.
+    {
+        PadBank bank;
+        bank.prepare(sr);
+        std::atomic<bool> run{true};
+        std::thread ctl([&] {
+            Random rng(99u);
+            while (run.load()) {
+                const int p = (int)(rng.nextU32() % (uint32_t)bank.padCount());
+                switch (rng.nextU32() % 6) {
+                    case 0: bank.trigger(p); break;
+                    case 1: bank.release(p); break;
+                    case 2: bank.setSourceParam(p, (int)(rng.nextU32() % 4), rng.unipolar() * 1000.0f); break;
+                    case 3: bank.setEffectParam(p, (int)(rng.nextU32() % 8), rng.unipolar() * 10.0f); break;
+                    case 4: bank.configure(p); break;
+                    default: if (rng.unipolar() < 0.02f) bank.stopAll(rng.unipolar() < 0.5f); break;
+                }
+                std::this_thread::sleep_for(std::chrono::microseconds(200));
+            }
+        });
+        Stereo s((size_t)(8.0f * sr));
+        renderBank(bank, s);
+        run.store(false);
+        ctl.join();
+        CHECK(allFinite(s, 16.0f), "concurrent control produced invalid audio");
+    }
+    // Catalog JSON.
+    const std::string j = padCatalogJson();
+    CHECK(j.find("\"effectPads\"") != std::string::npos && j.find("\"explosion\"") != std::string::npos, "pad catalog malformed");
+}
+
 int main(int argc, char** argv) {
     const char* dump = argc > 1 ? argv[1] : nullptr;
+    if (argc > 2) {
+        std::ofstream f(argv[2], std::ios::binary);
+        f << padCatalogJson();
+        std::printf("pad catalog written to %s\n", argv[2]);
+    }
     struct T { const char* name; void (*fn)(); };
     std::printf("[catalog]\n");
     testCatalog(dump);
@@ -699,7 +961,9 @@ int main(int argc, char** argv) {
                        {"long run (10 min audio)", testLongRun},
                        {"validation-lab analysis", testAnalysis},
                        {"SPSC ring buffer", testRingBuffer},
-                       {"benchmark", testBenchmark}};
+                       {"benchmark", testBenchmark},
+                       {"independent: sources", testSources},
+                       {"independent: pads", testPads}};
     for (const auto& t : tests) {
         const int before = gFails;
         const auto t0 = std::chrono::steady_clock::now();

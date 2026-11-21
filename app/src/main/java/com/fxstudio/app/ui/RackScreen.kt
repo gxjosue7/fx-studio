@@ -76,6 +76,7 @@ import com.fxstudio.app.engine.EffectDef
 import com.fxstudio.app.engine.FxCategory
 import com.fxstudio.app.engine.NativeEngine
 import com.fxstudio.app.state.ActivationMode
+import com.fxstudio.app.state.AppMode
 import com.fxstudio.app.state.EffectState
 import com.fxstudio.app.ui.components.FxSlider
 import com.fxstudio.app.ui.components.GlowButton
@@ -96,8 +97,54 @@ private sealed interface Filter {
     data class Cat(val c: FxCategory) : Filter
 }
 
+/** Effects tab: Independent Mode (priority) or Processing Mode, chosen at the top. */
 @Composable
 fun RackScreen(graph: AppGraph, actions: UiActions) {
+    val settings by graph.controller.settings.collectAsState()
+    if (settings.appMode == AppMode.INDEPENDENT) IndependentScreen(graph, actions) else ProcessRack(graph, actions)
+}
+
+/** Segmented switch between the two complementary functions (never mixed). */
+@Composable
+internal fun ModeSwitch(graph: AppGraph) {
+    val settings by graph.controller.settings.collectAsState()
+    val haptics = LocalHaptics.current
+    Column(Modifier.fillMaxWidth()) {
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            GlowButton("MODO INDEPENDENTE", settings.appMode == AppMode.INDEPENDENT, Fx.Cyan, Modifier.weight(1f)) {
+                graph.controller.updateSettings { it.copy(appMode = AppMode.INDEPENDENT) }; haptics.tick()
+            }
+            GlowButton("PROCESSAR ÁUDIO", settings.appMode == AppMode.PROCESS, Fx.Violet, Modifier.weight(1f)) {
+                graph.controller.updateSettings { it.copy(appMode = AppMode.PROCESS) }; haptics.tick()
+            }
+        }
+        Text(
+            if (settings.appMode == AppMode.INDEPENDENT) "Toca os sons do FX Studio por cima de qualquer música. Não captura nem altera o Spotify."
+            else "Aplica efeitos a um áudio de entrada (captura, microfone ou teste). Compatibilidade com o Spotify não comprovada — veja Validação.",
+            color = Fx.TextFaint, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 6.dp),
+        )
+    }
+}
+
+/** Shown when Android hides FX Studio's notification (permission denied or channel blocked). */
+@Composable
+internal fun NotificationBanner(graph: AppGraph, actions: UiActions) {
+    val visible by graph.notificationsVisible.collectAsState()
+    if (visible) return
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Fx.Amber.copy(alpha = 0.12f))
+            .border(1.dp, Fx.Amber.copy(alpha = 0.5f), RoundedCornerShape(12.dp)).padding(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text("A notificação do FX Studio está oculta: o Android só a mostra no gerenciador de tarefas.",
+            color = Fx.Text, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+        Spacer(Modifier.width(8.dp))
+        GlowButton("ATIVAR", false, Fx.Amber) { actions.openNotificationSettings() }
+    }
+}
+
+@Composable
+fun ProcessRack(graph: AppGraph, actions: UiActions) {
     val c = graph.controller
     val effects by c.effects.collectAsState()
     val order by c.order.collectAsState()
@@ -131,6 +178,8 @@ fun RackScreen(graph: AppGraph, actions: UiActions) {
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         item(span = { GridItemSpan(maxLineSpan) }) { Header(graph) }
+        item(span = { GridItemSpan(maxLineSpan) }) { ModeSwitch(graph) }
+        item(span = { GridItemSpan(maxLineSpan) }) { NotificationBanner(graph, actions) }
         item(span = { GridItemSpan(maxLineSpan) }) { Transport(graph, actions) }
         item(span = { GridItemSpan(maxLineSpan) }) { GlobalPanel(graph) }
         if (favorites.isNotEmpty()) {
@@ -220,7 +269,7 @@ private fun QuickBar(graph: AppGraph, activeCount: Int) {
 }
 
 @Composable
-private fun Header(graph: AppGraph) {
+internal fun Header(graph: AppGraph) {
     val status by graph.status.collectAsState()
     val runtime by AudioRuntime.state.collectAsState()
     val route by graph.routes.route.collectAsState()
@@ -242,6 +291,12 @@ private fun Header(graph: AppGraph) {
             val srcIcon = when (runtime.source) { SourceKind.CAPTURE -> Icons.AutoMirrored.Rounded.ScreenShare; SourceKind.MIC -> Icons.Rounded.Mic; else -> Icons.Rounded.PlayArrow }
             StatusChip(runtime.source?.label ?: "Sem fonte", if (runtime.running) Fx.Cyan else Fx.TextFaint, srcIcon)
             StatusChip(route.label, if (route.bluetooth) Fx.Electric else Fx.TextDim, if (route.bluetooth) Icons.Rounded.Bluetooth else Icons.Rounded.Speaker)
+            if (status.running && status.sharedMode) StatusChip("Saída compartilhada", Fx.TextDim)
+        }
+        if (status.restarting || status.failed) {
+            Spacer(Modifier.height(6.dp))
+            Text(if (status.failed) "Áudio interrompido: a saída não pôde ser reaberta." else "Reconectando à nova saída de áudio…",
+                color = if (status.failed) Fx.Red else Fx.Amber, style = MaterialTheme.typography.bodySmall)
         }
         if (status.running) {
             Spacer(Modifier.height(6.dp))
@@ -289,6 +344,7 @@ private fun Transport(graph: AppGraph, actions: UiActions) {
                         "Saída PARALELA: toca só o que o efeito acrescenta (echo/reverb). Saída COMPLETA: toca a música processada (silencie o app de origem). Veja a aba Validação."
                     SourceKind.MIC -> "Processa o microfone do celular em tempo real (use fone para evitar microfonia)."
                     SourceKind.TEST -> "Sinal de teste INTERNO gerado pelo app (não é o Spotify) — para testar os efeitos."
+                    SourceKind.PADS -> "Os pads ficam no Modo Independente."
                 },
                 color = Fx.TextDim, style = MaterialTheme.typography.bodySmall,
             )

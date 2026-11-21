@@ -9,19 +9,21 @@
 #include <vector>
 
 #include "../dsp/FxChain.h"
+#include "../dsp/PadBank.h"
 #include "../dsp/SpscRing.h"
 #include "../dsp/TestSignal.h"
 
 namespace fx {
 
-enum class Source : int { Test = 0, External = 1, Mic = 2 };
+enum class Source : int { Test = 0, External = 1, Mic = 2, Pads = 3 };
 
 // Indices of the status array exposed through JNI (keep in sync with EngineStatus.kt).
 enum StatusIndex : int {
     kStRunning = 0, kStSampleRate, kStFramesPerBurst, kStBufferFrames, kStOutputLatencyMs, kStCpuLoad,
     kStInPeak, kStOutPeak, kStLimiterGain, kStClipEvents, kStUnderruns, kStSkips, kStNanResets,
     kStActiveCount, kStRingFillMs, kStAudioApi, kStExclusive, kStRestarts, kStInternalDelayMs,
-    kStFramesPushedK, kStXRuns, kStSource, kStMicRunning, kStCount
+    kStFramesPushedK, kStXRuns, kStSource, kStMicRunning, kStDeviceId, kStRestarting, kStFailed, kStPadsActive,
+    kStSharedMode, kStCount
 };
 
 class FxEngine : public oboe::AudioStreamDataCallback, public oboe::AudioStreamErrorCallback {
@@ -29,6 +31,7 @@ public:
     static FxEngine& instance();
 
     FxChain& chain() { return chain_; }
+    PadBank& pads() { return pads_; }
     int start(Source source, int sampleRate);
     void stop();
     bool running() const { return running_.load(); }
@@ -50,12 +53,15 @@ private:
     FxEngine();
     class MicCallback;
 
-    int openOutput(int sampleRate);
+    int openOutput(int sampleRate, bool shared);
+    void prepareForRate(float sr);
     int openMic();
     void closeStreams();
     void restartAsync();
 
     FxChain chain_;
+    PadBank pads_;
+    bool padsPrepared_ = false;
     TestSignal test_;
     SpscRing ring_;
     std::mutex lifecycle_;
@@ -80,6 +86,8 @@ private:
     std::atomic<int64_t> framesPushed_{0};
     std::atomic<bool> receiving_{false};
     std::atomic<bool> injectClick_{false};
+    std::atomic<bool> restarting_{false}, failed_{false}, userStopped_{true};
+    std::atomic<int> restartGeneration_{0};
     int clickPos_ = -1;
 };
 

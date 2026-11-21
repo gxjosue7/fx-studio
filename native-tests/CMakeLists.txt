@@ -8,7 +8,7 @@ if(NOT CMAKE_BUILD_TYPE)
 endif()
 
 set(DSP_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../app/src/main/cpp/dsp)
-file(GLOB DSP_SOURCES ${DSP_DIR}/*.cpp ${DSP_DIR}/effects/*.cpp)
+file(GLOB DSP_SOURCES CONFIGURE_DEPENDS ${DSP_DIR}/*.cpp ${DSP_DIR}/effects/*.cpp)
 
 add_executable(dsp_tests dsp_tests.cpp ${DSP_SOURCES})
 target_compile_options(dsp_tests PRIVATE -O2 -Wall -Wextra -Wno-unused-parameter)

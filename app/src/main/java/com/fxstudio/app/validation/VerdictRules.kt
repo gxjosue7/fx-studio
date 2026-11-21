@@ -10,7 +10,22 @@ object VerdictRules {
         fun step(id: String) = r.steps[id]?.verdict
         val reasons = mutableListOf<String>()
         fun need(cond: Boolean, why: String) { if (!cond) reasons += why }
-        if (LabProtocol.questions.any { it.id !in a }) return Verdict.INFO to "Incompleto: responda o questionário após a escuta guiada."
+        if (LabProtocol.questionsFor(r.mode).any { it.id !in a }) return Verdict.INFO to "Incompleto: responda o questionário após a escuta guiada."
+        if (r.mode == LabMode.I_INDEPENDENT) {
+            need(a["q_both"] == Answer.YES, "a música e o som do FX Studio não foram ouvidos juntos")
+            need(a["q_continuous"] == Answer.YES, "o Spotify pausou ou abaixou o volume")
+            need(a["q_realtime"] == Answer.YES, "o som não saiu imediatamente ao tocar no pad")
+            need(a["q_combine"] == Answer.YES, "vários pads simultâneos apresentaram problemas")
+            need(a["q_route"] == Answer.YES, "a mudança de rota não foi acompanhada")
+            need(a["q_notification"] == Answer.YES, "a notificação ou os controles do Spotify não se comportaram como esperado")
+            val lat = step("latency")
+            need(lat == Verdict.INFO || lat == Verdict.PASS, "a latência não foi medida")
+            need(step("multi_pads") == Verdict.PASS, "o teste de vários pads não passou (CPU/underruns)")
+            need(step("route") == Verdict.PASS, "a mudança de rota não foi verificada com sucesso")
+            return if (reasons.isEmpty()) Verdict.PASS to ("FUNCIONAL neste aparelho: os sons do FX Studio tocam junto com a música, " +
+                "sem interferir no Spotify (latência medida: ${r.steps["latency"]?.details?.get("mediana_ms") ?: "?"} ms).")
+            else Verdict.FAIL to "NÃO FUNCIONAL: ${reasons.joinToString("; ")}."
+        }
         need(a["q_continuous"] == Answer.YES, "a música do Spotify foi interrompida")
         need(a["q_audible"] == Answer.YES, "os efeitos não foram claramente audíveis na JBL")
         need(a["q_realtime"] == Answer.YES, "ligar/desligar não respondeu em tempo real")
@@ -31,6 +46,7 @@ object VerdictRules {
                     "Latência extra: ${r.steps["latency"]?.details?.get("mediana_ms") ?: "?"} ms."
                 else Verdict.FAIL to "NÃO FUNCIONAL: ${reasons.joinToString("; ")}."
             }
+            LabMode.I_INDEPENDENT -> Verdict.INFO to "-"
             LabMode.C_DIRECT -> {
                 val viaSession = step("session") == Verdict.PASS && step("attach") == Verdict.PASS && step("effect_audible") == Verdict.PASS
                 val viaGlobal = step("global0") == Verdict.PASS

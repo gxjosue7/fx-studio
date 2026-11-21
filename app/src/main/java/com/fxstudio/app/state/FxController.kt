@@ -4,6 +4,8 @@ import com.fxstudio.app.engine.Catalog
 import com.fxstudio.app.engine.EffectDef
 import com.fxstudio.app.engine.FxCategory
 import com.fxstudio.app.engine.NativeEngine
+import com.fxstudio.app.engine.PadCatalog
+import com.fxstudio.app.engine.SourceDef
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -18,6 +20,7 @@ class FxController(
     private val engine: EngineBridge,
     initial: PersistedState = PersistedState(),
     private val onPersist: (PersistedState) -> Unit = {},
+    val pads: PadCatalog = PadCatalog.EMPTY,
 ) {
     private val defsById = catalog.effects.associateBy { it.id }
 
@@ -32,6 +35,9 @@ class FxController(
 
     private val _settings = MutableStateFlow(initial.settings)
     val settings: StateFlow<AppSettings> = _settings.asStateFlow()
+
+    private val _padStates = MutableStateFlow(initial.pads)
+    val padStates: StateFlow<Map<String, PadState>> = _padStates.asStateFlow()
 
     init { pushAll() }
 
@@ -55,6 +61,7 @@ class FxController(
     fun setMode(id: String, mode: ActivationMode) {
         _effects.update { it + (id to (it[id] ?: EffectState()).copy(mode = mode)) }
         if (mode == ActivationMode.HOLD && _effects.value[id]?.enabled == true) setEnabled(id, false)
+        defsById[id]?.let { engine.padSetHold(it.slot, mode == ActivationMode.HOLD) }
         persist()
     }
 
@@ -69,6 +76,7 @@ class FxController(
         val c = v.coerceIn(0f, 1f)
         _effects.update { it + (id to (it[id] ?: EffectState()).copy(intensity = c)) }
         engine.setIntensity(d.slot, c)
+        engine.padSetIntensity(d.slot, c)
         persistLater()
     }
 
@@ -80,6 +88,7 @@ class FxController(
         val c = v.coerceIn(p.min, p.max)
         _effects.update { it + (id to (it[id] ?: EffectState()).let { s -> s.copy(params = s.params + (paramId to c)) }) }
         engine.setParam(d.slot, idx, c)
+        engine.padSetEffectParam(d.slot, idx, c)
         persistLater()
     }
 
@@ -91,8 +100,9 @@ class FxController(
     fun resetParams(id: String) {
         val d = defsById[id] ?: return
         _effects.update { it + (id to (it[id] ?: EffectState()).copy(params = emptyMap(), intensity = 1f)) }
-        d.params.forEachIndexed { i, p -> engine.setParam(d.slot, i, p.def) }
+        d.params.forEachIndexed { i, p -> engine.setParam(d.slot, i, p.def); engine.padSetEffectParam(d.slot, i, p.def) }
         engine.setIntensity(d.slot, 1f)
+        engine.padSetIntensity(d.slot, 1f)
         persist()
     }
 
@@ -179,6 +189,7 @@ class FxController(
         }
         pushOrder()
         pushGlobals()
+        pushPads()
     }
 
     private fun pushOrder() {
@@ -214,7 +225,144 @@ class FxController(
         return catalog.effects.sortedWith(compareBy({ rank.indexOf(FxCategory.of(it.category)) }, { it.slot })).map { it.id }
     }
 
-    fun currentState() = PersistedState(_effects.value, _order.value, _globals.value, _settings.value)
+    fun currentState() = PersistedState(_effects.value, _order.value, _globals.value, _settings.value, _padStates.value)
+
+    // ================================================================== Independent Mode (pads)
+    /** Sound pad ids ("src:explosion", ...), in catalog order. */
+    fun soundPadIds(): List<String> = pads.sources.map { PadCatalog.soundPadId(it.id) }
+
+    fun padIndex(padId: String): Int = if (PadCatalog.isSoundPad(padId)) {
+        pads.source(padId.removePrefix(PadCatalog.SOUND_PREFIX))?.let { pads.firstSourcePad + it.index } ?: -1
+    } else defsById[padId]?.slot ?: -1
+
+    /** Source currently used by a pad (sound pads have a fixed one; effect pads are configurable). */
+    fun padSource(padId: String): SourceDef? {
+        if (PadCatalog.isSoundPad(padId)) return pads.source(padId.removePrefix(PadCatalog.SOUND_PREFIX))
+        val chosen = _padStates.value[padId]?.sourceId ?: pads.defaultSourceFor(padId)
+        return chosen?.let { pads.source(it) } ?: pads.sources.firstOrNull()
+    }
+
+    fun padDisplayName(padId: String): String =
+        if (PadCatalog.isSoundPad(padId)) padSource(padId)?.name ?: padId else defsById[padId]?.name ?: padId
+
+    fun padSourceParam(padId: String, paramId: String): Float {
+        val src = padSource(padId) ?: return 0f
+        return _padStates.value[padId]?.sourceParams?.get(src.id)?.get(paramId) ?: src.params.firstOrNull { it.id == paramId }?.def ?: 0f
+    }
+
+    fun padGainDb(padId: String): Float = _padStates.value[padId]?.gainDb ?: 0f
+
+    fun padMode(padId: String): ActivationMode =
+        if (PadCatalog.isSoundPad(padId)) _padStates.value[padId]?.mode ?: ActivationMode.TOGGLE
+        else _effects.value[padId]?.mode ?: ActivationMode.TOGGLE
+
+    fun padFavorite(padId: String): Boolean =
+        if (PadCatalog.isSoundPad(padId)) _padStates.value[padId]?.favorite == true else _effects.value[padId]?.favorite == true
+
+    fun setPadMode(padId: String, mode: ActivationMode) {
+        if (!PadCatalog.isSoundPad(padId)) { setMode(padId, mode); return }
+        updatePad(padId) { it.copy(mode = mode) }
+        engine.padSetHold(padIndex(padId), mode == ActivationMode.HOLD)
+        persist()
+    }
+
+    fun togglePadFavorite(padId: String) {
+        if (!PadCatalog.isSoundPad(padId)) { toggleFavorite(padId); return }
+        updatePad(padId) { it.copy(favorite = !it.favorite) }
+        persist()
+    }
+
+    fun setPadSource(padId: String, sourceId: String) {
+        if (PadCatalog.isSoundPad(padId)) return
+        val src = pads.source(sourceId) ?: return
+        val idx = padIndex(padId)
+        if (idx < 0) return
+        updatePad(padId) { it.copy(sourceId = sourceId) }
+        engine.padSetSource(idx, src.index)
+        src.params.forEachIndexed { i, p -> engine.padSetSourceParam(idx, i, padSourceParam(padId, p.id)) }
+        persist()
+    }
+
+    fun setPadSourceParam(padId: String, paramId: String, value: Float) {
+        val src = padSource(padId) ?: return
+        val i = src.paramIndex(paramId)
+        if (i < 0) return
+        val p = src.params[i]
+        val c = value.coerceIn(p.min, p.max)
+        updatePad(padId) { s ->
+            val forSrc = (s.sourceParams[src.id] ?: emptyMap()) + (paramId to c)
+            s.copy(sourceParams = s.sourceParams + (src.id to forSrc))
+        }
+        engine.padSetSourceParam(padIndex(padId), i, c)
+        persistLater()
+    }
+
+    fun resetPadSource(padId: String) {
+        val src = padSource(padId) ?: return
+        updatePad(padId) { it.copy(sourceParams = it.sourceParams - src.id) }
+        src.params.forEachIndexed { i, p -> engine.padSetSourceParam(padIndex(padId), i, p.def) }
+        persist()
+    }
+
+    fun setPadGain(padId: String, db: Float) {
+        val c = db.coerceIn(-40f, 12f)
+        updatePad(padId) { it.copy(gainDb = c) }
+        engine.padSetGain(padIndex(padId), c)
+        persistLater()
+    }
+
+    /** Press-down on a pad. TOGGLE: starts it, or stops it if it is currently playing. HOLD: starts it. */
+    fun padDown(padId: String, nativeState: Int) {
+        val idx = padIndex(padId)
+        if (idx < 0) return
+        if (padMode(padId) == ActivationMode.TOGGLE && nativeState == PAD_PLAYING) {
+            engine.padRelease(idx)
+        } else {
+            engine.padConfigure(idx)
+            engine.padTrigger(idx)
+        }
+    }
+
+    /** Finger lifted. Only HOLD pads react (TOGGLE already acted on press-down). */
+    fun padUp(padId: String) {
+        if (padMode(padId) == ActivationMode.HOLD) padIndex(padId).takeIf { it >= 0 }?.let { engine.padRelease(it) }
+    }
+
+    fun padStop(padId: String) { padIndex(padId).takeIf { it >= 0 }?.let { engine.padRelease(it) } }
+
+    fun padsAllOff() = engine.padStopAll(_settings.value.allOffCutsTails)
+
+    fun pushPads() {
+        if (pads.sources.isEmpty()) return
+        for (ep in pads.effectPads) {
+            val d = defsById[ep.id] ?: continue
+            val src = padSource(ep.id) ?: continue
+            val s = _effects.value[ep.id] ?: EffectState()
+            engine.padSetSource(d.slot, src.index)
+            src.params.forEachIndexed { i, p -> engine.padSetSourceParam(d.slot, i, padSourceParam(ep.id, p.id)) }
+            d.params.forEachIndexed { i, p -> engine.padSetEffectParam(d.slot, i, s.params[p.id] ?: p.def) }
+            engine.padSetIntensity(d.slot, s.intensity)
+            engine.padSetGain(d.slot, padGainDb(ep.id))
+            engine.padSetHold(d.slot, s.mode == ActivationMode.HOLD)
+        }
+        for (src in pads.sources) {
+            val id = PadCatalog.soundPadId(src.id)
+            val idx = pads.firstSourcePad + src.index
+            src.params.forEachIndexed { i, p -> engine.padSetSourceParam(idx, i, padSourceParam(id, p.id)) }
+            engine.padSetGain(idx, padGainDb(id))
+            engine.padSetHold(idx, padMode(id) == ActivationMode.HOLD)
+        }
+    }
+
+    private fun updatePad(padId: String, transform: (PadState) -> PadState) {
+        _padStates.update { it + (padId to transform(it[padId] ?: PadState())) }
+    }
+
+    companion object {
+        const val PAD_IDLE = 0
+        const val PAD_PLAYING = 1
+        const val PAD_TAIL = 2
+    }
 
     private var pendingPersist = false
     private fun persist() { pendingPersist = false; onPersist(currentState()) }

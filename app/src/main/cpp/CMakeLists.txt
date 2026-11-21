@@ -3,7 +3,7 @@ project(fxstudio CXX)
 
 find_package(oboe REQUIRED CONFIG)
 
-file(GLOB DSP_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/dsp/*.cpp ${CMAKE_CURRENT_SOURCE_DIR}/dsp/effects/*.cpp)
+file(GLOB DSP_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/dsp/*.cpp ${CMAKE_CURRENT_SOURCE_DIR}/dsp/effects/*.cpp)
 
 add_library(fxstudio SHARED
     ${DSP_SOURCES}

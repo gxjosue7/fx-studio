@@ -43,6 +43,11 @@ class FakeBridge : EngineBridge {
 }
 
 /** Catalog JSON produced by the native test binary (native-tests) — the real C++ descriptors. */
+fun loadPads(): com.fxstudio.app.engine.PadCatalog {
+    val text = FxStateTests::class.java.classLoader!!.getResource("pads.json")!!.readText()
+    return com.fxstudio.app.engine.PadCatalog.parse(text)
+}
+
 fun loadCatalog(): Catalog {
     val text = FxStateTests::class.java.classLoader!!.getResource("catalog.json")!!.readText()
     return Catalog.parse(text)
@@ -231,7 +236,7 @@ class FxStateTests {
         // Guided-listening effects exist (capture modes) and every mode has a guided step.
         LabMode.entries.forEach { m ->
             assertTrue(LabProtocol.steps(m).any { it.id == "guided" })
-            if (m != LabMode.C_DIRECT) LabProtocol.guidedEffects(m).forEach { assertNotNull(it, catalog.byId(it)) }
+            if (m == LabMode.A_PARALLEL || m == LabMode.B_REPLACE) LabProtocol.guidedEffects(m).forEach { assertNotNull(it, catalog.byId(it)) }
         }
         assertTrue(LabProtocol.questions.any { it.goodAnswer == Answer.NO })
     }

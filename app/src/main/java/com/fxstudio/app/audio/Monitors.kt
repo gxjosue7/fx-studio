@@ -13,8 +13,16 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
-data class OutputRoute(val name: String, val kind: Kind, val bluetooth: Boolean) {
-    enum class Kind { BLUETOOTH_A2DP, BLUETOOTH_LE, WIRED, USB, SPEAKER, OTHER }
+data class OutputRoute(
+    val name: String,
+    val kind: Kind,
+    val bluetooth: Boolean,
+    /** How the route was determined (shown in diagnostics). */
+    val source: String = "",
+    /** Why better sources were not available (e.g. "API de rota: lista vazia"). */
+    val note: String = "",
+) {
+    enum class Kind { BLUETOOTH_A2DP, BLUETOOTH_LE, WIRED, USB, SPEAKER, OTHER, UNKNOWN }
 
     val label: String
         get() = when (kind) {
@@ -24,35 +32,69 @@ data class OutputRoute(val name: String, val kind: Kind, val bluetooth: Boolean)
             Kind.USB -> "USB · $name"
             Kind.SPEAKER -> "Alto-falante"
             Kind.OTHER -> name
+            Kind.UNKNOWN -> "Rota não identificada"
         }
+
+    /** Speakers (JBL, phone speaker) can be heard by the phone microphone; headphones cannot. */
+    val micCanHear: Boolean get() = kind == Kind.SPEAKER || kind == Kind.BLUETOOTH_A2DP || kind == Kind.BLUETOOTH_LE || kind == Kind.OTHER
 }
 
-/** Tracks where media audio is routed (e.g. the JBL over Bluetooth A2DP). */
+/**
+ * Where media audio goes. Sources, most reliable first:
+ *  1. the device FX Studio's own output stream is routed to (Oboe getDeviceId) — ground truth for
+ *     the Independent Mode, available while the engine runs;
+ *  2. AudioManager.getAudioDevicesForAttributes(USAGE_MEDIA) (API 33; documented to return an empty
+ *     list "if there was an issue with the request");
+ *  3. connected output devices by priority (Bluetooth > USB > wired > speaker).
+ * Note: no public API reports another app's (e.g. Spotify's) route.
+ */
 class RouteMonitor(context: Context) {
     private val am = context.getSystemService(AudioManager::class.java)
+    @Volatile private var streamDeviceId = -1
     private val _route = MutableStateFlow(compute())
     val route: StateFlow<OutputRoute> = _route.asStateFlow()
 
     private val callback = object : AudioDeviceCallback() {
-        override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) { _route.value = compute() }
-        override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) { _route.value = compute() }
+        override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) { refresh() }
+        override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) { refresh() }
     }
 
     init { runCatching { am.registerAudioDeviceCallback(callback, Handler(Looper.getMainLooper())) } }
 
     fun refresh() { _route.value = compute() }
 
-    private fun compute(): OutputRoute = runCatching { computeUnsafe() }.getOrDefault(OutputRoute("Desconhecido", OutputRoute.Kind.OTHER, false))
+    /** Called by the status poller with the engine's routed device id (-1 when not running). */
+    fun updateFromStream(deviceId: Int) {
+        if (deviceId == streamDeviceId) return
+        streamDeviceId = deviceId
+        refresh()
+    }
 
-    private fun computeUnsafe(): OutputRoute {
-        val devices: List<AudioDeviceInfo> = if (Build.VERSION.SDK_INT >= 33) {
-            val attrs = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build()
-            am.getAudioDevicesForAttributes(attrs)
-        } else {
-            am.getDevices(AudioManager.GET_DEVICES_OUTPUTS).sortedByDescending { priority(it.type) }
+    private fun compute(): OutputRoute {
+        val notes = mutableListOf<String>()
+        val outputs = runCatching { am.getDevices(AudioManager.GET_DEVICES_OUTPUTS).toList() }
+            .onFailure { notes += "lista de dispositivos: ${it.javaClass.simpleName}" }.getOrDefault(emptyList())
+        // 1. FX Studio's own stream
+        val id = streamDeviceId
+        if (id > 0) {
+            val d = outputs.firstOrNull { it.id == id }
+            if (d != null) return map(d, "stream do FX Studio", notes)
+            notes += "stream do FX Studio: id $id não encontrado"
         }
-        val d = devices.firstOrNull() ?: return OutputRoute("Desconhecido", OutputRoute.Kind.OTHER, false)
-        return map(d)
+        // 2. routing API
+        if (Build.VERSION.SDK_INT >= 33) {
+            val attrs = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build()
+            val r = runCatching { am.getAudioDevicesForAttributes(attrs) }
+            when {
+                r.isFailure -> notes += "API de rota: ${r.exceptionOrNull()?.javaClass?.simpleName}"
+                r.getOrNull().isNullOrEmpty() -> notes += "API de rota: lista vazia"
+                else -> return map(r.getOrThrow().first(), "API de rota (mídia)", notes)
+            }
+        }
+        // 3. connected devices by priority
+        val best = outputs.filter { priority(it.type) > 0 }.maxByOrNull { priority(it.type) }
+        if (best != null) return map(best, "dispositivos conectados (prioridade)", notes)
+        return OutputRoute("", OutputRoute.Kind.UNKNOWN, false, "nenhuma", notes.joinToString("; "))
     }
 
     private fun priority(type: Int) = when (type) {
@@ -64,34 +106,40 @@ class RouteMonitor(context: Context) {
         else -> 0
     }
 
-    private fun map(d: AudioDeviceInfo): OutputRoute {
+    private fun map(d: AudioDeviceInfo, source: String, notes: List<String>): OutputRoute {
         val name = d.productName?.toString().orEmpty().ifBlank { "Dispositivo" }
+        val note = notes.joinToString("; ")
         return when (d.type) {
-            AudioDeviceInfo.TYPE_BLUETOOTH_A2DP -> OutputRoute(name, OutputRoute.Kind.BLUETOOTH_A2DP, true)
+            AudioDeviceInfo.TYPE_BLUETOOTH_A2DP -> OutputRoute(name, OutputRoute.Kind.BLUETOOTH_A2DP, true, source, note)
             AudioDeviceInfo.TYPE_BLE_HEADSET, AudioDeviceInfo.TYPE_BLE_SPEAKER, AudioDeviceInfo.TYPE_BLE_BROADCAST ->
-                OutputRoute(name, OutputRoute.Kind.BLUETOOTH_LE, true)
-            AudioDeviceInfo.TYPE_WIRED_HEADPHONES, AudioDeviceInfo.TYPE_WIRED_HEADSET -> OutputRoute(name, OutputRoute.Kind.WIRED, false)
-            AudioDeviceInfo.TYPE_USB_HEADSET, AudioDeviceInfo.TYPE_USB_DEVICE -> OutputRoute(name, OutputRoute.Kind.USB, false)
-            AudioDeviceInfo.TYPE_BUILTIN_SPEAKER -> OutputRoute(name, OutputRoute.Kind.SPEAKER, false)
-            else -> OutputRoute(name, OutputRoute.Kind.OTHER, false)
+                OutputRoute(name, OutputRoute.Kind.BLUETOOTH_LE, true, source, note)
+            AudioDeviceInfo.TYPE_WIRED_HEADPHONES, AudioDeviceInfo.TYPE_WIRED_HEADSET -> OutputRoute(name, OutputRoute.Kind.WIRED, false, source, note)
+            AudioDeviceInfo.TYPE_USB_HEADSET, AudioDeviceInfo.TYPE_USB_DEVICE -> OutputRoute(name, OutputRoute.Kind.USB, false, source, note)
+            AudioDeviceInfo.TYPE_BUILTIN_SPEAKER -> OutputRoute(name, OutputRoute.Kind.SPEAKER, false, source, note)
+            else -> OutputRoute(name, OutputRoute.Kind.OTHER, false, source, note)
         }
     }
 }
 
 data class PlaybackInfo(
-    val activeMediaPlayers: Int = 0,
-    /** Players whose (anonymised) attributes say capture is NOT allowed by other apps. */
-    val captureBlockedPlayers: Int = 0,
+    /**
+     * Players registered with a media/game/unknown usage, IN ANY STATE (playing, paused, idle).
+     * May include FX Studio's own output. The public API does not expose whether a player is
+     * playing (AudioPlaybackConfiguration has no public isActive/getPlayerState).
+     */
+    val registeredMediaPlayers: Int = 0,
+    /**
+     * Players whose (anonymised) attributes declare a restrictive capture policy. This does NOT
+     * see an app-level opt-out declared in the manifest (android:allowAudioPlaybackCapture=false),
+     * which the system enforces per app — so 0 here does not prove capture is allowed.
+     */
+    val playersWithRestrictedPolicy: Int = 0,
     val totalPlayers: Int = 0,
     /** AudioManager.isMusicActive(): true if any media is playing (includes FX Studio's own output). */
     val musicActive: Boolean = false,
 )
 
-/**
- * Observes other apps' playback through the public AudioPlaybackCallback. Configurations are
- * anonymised for normal apps (no package names), so this tells "something is playing media"
- * and its capture policy, not which app it is.
- */
+/** Observes other apps' playback through the public AudioPlaybackCallback (anonymised data). */
 class PlaybackMonitor(context: Context) {
     private val am = context.getSystemService(AudioManager::class.java)
     private val _info = MutableStateFlow(safeCompute())
@@ -99,7 +147,7 @@ class PlaybackMonitor(context: Context) {
 
     private val callback = object : AudioManager.AudioPlaybackCallback() {
         override fun onPlaybackConfigChanged(configs: MutableList<AudioPlaybackConfiguration>?) {
-            _info.value = compute(configs.orEmpty())
+            _info.value = runCatching { compute(configs.orEmpty()) }.getOrDefault(PlaybackInfo())
         }
     }
 
@@ -110,17 +158,15 @@ class PlaybackMonitor(context: Context) {
     private fun safeCompute(): PlaybackInfo = runCatching { compute(am.activePlaybackConfigurations) }.getOrDefault(PlaybackInfo())
 
     private fun compute(configs: List<AudioPlaybackConfiguration>): PlaybackInfo {
-        var active = 0
-        var blocked = 0
+        var media = 0
+        var restricted = 0
         for (c in configs) {
             val a = c.audioAttributes
-            val isMedia = a.usage == AudioAttributes.USAGE_MEDIA || a.usage == AudioAttributes.USAGE_GAME || a.usage == AudioAttributes.USAGE_UNKNOWN
-            // getActivePlaybackConfigurations() already lists only current players (player state is not public API).
-            if (isMedia) {
-                active++
-                if (a.allowedCapturePolicy != AudioAttributes.ALLOW_CAPTURE_BY_ALL) blocked++
+            if (a.usage == AudioAttributes.USAGE_MEDIA || a.usage == AudioAttributes.USAGE_GAME || a.usage == AudioAttributes.USAGE_UNKNOWN) {
+                media++
+                if (a.allowedCapturePolicy != AudioAttributes.ALLOW_CAPTURE_BY_ALL) restricted++
             }
         }
-        return PlaybackInfo(active, blocked, configs.size, am.isMusicActive)
+        return PlaybackInfo(media, restricted, configs.size, am.isMusicActive)
     }
 }

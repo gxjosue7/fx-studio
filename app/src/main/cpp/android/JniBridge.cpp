@@ -119,3 +119,45 @@ FX_JNI(jfloat, nativeBandRmsDb)(JNIEnv* env, jobject, jfloatArray x, jint sample
     env->GetFloatArrayRegion(x, 0, n, a.data());
     return fx::bandRmsDb(a.data(), n, (float)sampleRate, lo, hi);
 }
+
+// ---------------------------------------------------------------- Independent Mode (pads)
+FX_JNI(jstring, nativePadCatalog)(JNIEnv* env, jobject) {
+    const std::string json = fx::padCatalogJson();
+    return env->NewStringUTF(json.c_str());
+}
+
+FX_JNI(jboolean, nativePadConfigure)(JNIEnv*, jobject, jint pad) {
+    return FxEngine::instance().pads().configure(pad) ? JNI_TRUE : JNI_FALSE;
+}
+
+FX_JNI(void, nativePadSetSource)(JNIEnv*, jobject, jint pad, jint source) { FxEngine::instance().pads().setSource(pad, source); }
+
+FX_JNI(void, nativePadSetSourceParam)(JNIEnv*, jobject, jint pad, jint index, jfloat v) {
+    FxEngine::instance().pads().setSourceParam(pad, index, v);
+}
+
+FX_JNI(void, nativePadSetEffectParam)(JNIEnv*, jobject, jint pad, jint index, jfloat v) {
+    FxEngine::instance().pads().setEffectParam(pad, index, v);
+}
+
+FX_JNI(void, nativePadSetIntensity)(JNIEnv*, jobject, jint pad, jfloat v) { FxEngine::instance().pads().setIntensity(pad, v); }
+
+FX_JNI(void, nativePadSetGain)(JNIEnv*, jobject, jint pad, jfloat db) { FxEngine::instance().pads().setGainDb(pad, db); }
+
+FX_JNI(void, nativePadSetHold)(JNIEnv*, jobject, jint pad, jboolean hold) {
+    FxEngine::instance().pads().setHold(pad, hold == JNI_TRUE);
+}
+
+FX_JNI(void, nativePadTrigger)(JNIEnv*, jobject, jint pad) { FxEngine::instance().pads().trigger(pad); }
+
+FX_JNI(void, nativePadRelease)(JNIEnv*, jobject, jint pad) { FxEngine::instance().pads().release(pad); }
+
+FX_JNI(void, nativePadStopAll)(JNIEnv*, jobject, jboolean cutTails) { FxEngine::instance().pads().stopAll(cutTails == JNI_TRUE); }
+
+FX_JNI(void, nativePadStates)(JNIEnv* env, jobject, jintArray out) {
+    auto& pads = FxEngine::instance().pads();
+    const jsize n = std::min<jsize>(env->GetArrayLength(out), pads.padCount());
+    std::vector<jint> tmp((size_t)n);
+    for (jsize i = 0; i < n; ++i) tmp[(size_t)i] = (jint)pads.state(i);
+    env->SetIntArrayRegion(out, 0, n, tmp.data());
+}

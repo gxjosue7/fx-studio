@@ -30,6 +30,11 @@ class PlaybackCapture(private val projection: MediaProjection) {
         private set
     @Volatile var error: String? = null
         private set
+    /** Number of 10 ms chunks received / chunks containing at least one non-zero sample. */
+    @Volatile var chunks = 0L
+        private set
+    @Volatile var nonZeroChunks = 0L
+        private set
 
     private var record: AudioRecord? = null
     private var thread: Thread? = null
@@ -98,7 +103,15 @@ class PlaybackCapture(private val projection: MediaProjection) {
             }
             NativeEngine.nativePushCapture(buf, frames, fp, tn)
             var acc = 0.0
-            for (i in 0 until n) { val v = buf[i] / 32768.0; acc += v * v }
+            var anyNonZero = false
+            for (i in 0 until n) {
+                val s = buf[i]
+                if (s.toInt() != 0) anyNonZero = true
+                val v = s / 32768.0
+                acc += v * v
+            }
+            chunks++
+            if (anyNonZero) nonZeroChunks++
             val rms = sqrt(acc / n)
             winPeak = max(winPeak, rms)
             winFrames += frames

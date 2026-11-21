@@ -56,6 +56,9 @@ public:
 
     // ---- audio thread ----
     void process(float* l, float* r, int n);
+    // Independent Mode: master volume + limiter + meters only (the effect slots are not run; pads
+    // carry their own effect instances). Does not touch the slots' state.
+    void processMaster(float* l, float* r, int n);
 
     // ---- status (any thread) ----
     SlotState slotState(int slot) const;

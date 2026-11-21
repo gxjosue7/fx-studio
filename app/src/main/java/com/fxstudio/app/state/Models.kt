@@ -26,10 +26,30 @@ data class GlobalsState(
 )
 
 @Serializable
+enum class AppMode { INDEPENDENT, PROCESS }
+
+@Serializable
 data class AppSettings(
     val haptics: Boolean = true,
     val testSignal: Int = 0,
     val keepScreenOn: Boolean = false,
+    /** INDEPENDENT (priority): pads play FX Studio's own sounds over any audio. PROCESS: effects on captured/mic/test input. */
+    val appMode: AppMode = AppMode.INDEPENDENT,
+    /** Independent Mode: All Off also cuts effect tails (true) or lets echoes/reverbs ring (false). */
+    val allOffCutsTails: Boolean = true,
+    /** Independent Mode: when Bluetooth/headphones disconnect, stop all pads (avoids blasting on the phone speaker). */
+    val stopOnNoisy: Boolean = true,
+)
+
+/** Independent Mode per-pad state. For effect pads, mode/favorite/params live in [EffectState]. */
+@Serializable
+data class PadState(
+    val sourceId: String? = null,
+    /** Parameter values per source id (so switching sources keeps each one's settings). */
+    val sourceParams: Map<String, Map<String, Float>> = emptyMap(),
+    val gainDb: Float = 0f,
+    val mode: ActivationMode = ActivationMode.TOGGLE,   // sound pads only
+    val favorite: Boolean = false,                      // sound pads only
 )
 
 @Serializable
@@ -38,6 +58,7 @@ data class PersistedState(
     val order: List<String> = emptyList(),
     val globals: GlobalsState = GlobalsState(),
     val settings: AppSettings = AppSettings(),
+    val pads: Map<String, PadState> = emptyMap(),
 )
 
 @Serializable
@@ -61,4 +82,16 @@ interface EngineBridge {
     fun setOrder(order: IntArray)
     fun setGlobal(id: Int, value: Float)
     fun allOff()
+
+    // Independent Mode pads (default no-ops keep simple fakes working)
+    fun padConfigure(pad: Int) {}
+    fun padSetSource(pad: Int, source: Int) {}
+    fun padSetSourceParam(pad: Int, index: Int, value: Float) {}
+    fun padSetEffectParam(pad: Int, index: Int, value: Float) {}
+    fun padSetIntensity(pad: Int, value: Float) {}
+    fun padSetGain(pad: Int, db: Float) {}
+    fun padSetHold(pad: Int, hold: Boolean) {}
+    fun padTrigger(pad: Int) {}
+    fun padRelease(pad: Int) {}
+    fun padStopAll(cutTails: Boolean) {}
 }

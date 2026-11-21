@@ -170,6 +170,41 @@ void FxChain::process(float* l, float* r, int n) {
     }
 }
 
+void FxChain::processMaster(float* l, float* r, int n) {
+    if (!prepared_) return;
+    masterSm_.setTarget(dbToGain(globals_[(int)GlobalParam::MasterVolumeDb].load(std::memory_order_relaxed)));
+    const bool limiter = globals_[(int)GlobalParam::LimiterEnabled].load(std::memory_order_relaxed) > 0.5f;
+    float inPk = 0.0f, outPk = 0.0f, minG = 1.0f;
+    bool clipped = false;
+    for (int i = 0; i < n; ++i) {
+        const float m = masterSm_.next();
+        float yl = std::isfinite(l[i]) ? l[i] : 0.0f;
+        float yr = std::isfinite(r[i]) ? r[i] : 0.0f;
+        inPk = std::max(inPk, std::max(std::fabs(yl), std::fabs(yr)));
+        yl *= m;
+        yr *= m;
+        const float a = std::max(std::fabs(yl), std::fabs(yr));
+        if (a > 1.0f) clipped = true;
+        if (limiter) {
+            const float ceiling = 0.97f;
+            const float tgt = a > ceiling ? ceiling / a : 1.0f;
+            if (tgt < limGain_) limGain_ = tgt;
+            else limGain_ += (tgt - limGain_) * limRelease_;
+            if (tgt - limGain_ < 2e-4f) limGain_ = tgt;
+            yl *= limGain_;
+            yr *= limGain_;
+            minG = std::min(minG, limGain_);
+        }
+        l[i] = clampf(yl, -1.0f, 1.0f);
+        r[i] = clampf(yr, -1.0f, 1.0f);
+        outPk = std::max(outPk, std::max(std::fabs(l[i]), std::fabs(r[i])));
+    }
+    if (clipped) clipEvents_.fetch_add(1, std::memory_order_relaxed);
+    if (inPk > inPeak_.load(std::memory_order_relaxed)) inPeak_.store(inPk, std::memory_order_relaxed);
+    if (outPk > outPeak_.load(std::memory_order_relaxed)) outPeak_.store(outPk, std::memory_order_relaxed);
+    if (minG < minGain_.load(std::memory_order_relaxed)) minGain_.store(minG, std::memory_order_relaxed);
+}
+
 void FxChain::processSlot(Slot& s, float* l, float* r, int n, bool runChain) {
     Effect& fx = *s.fx;
     // Apply parameter changes published by the UI.

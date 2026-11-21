@@ -3,6 +3,7 @@
 #include <android/log.h>
 #include <time.h>
 
+#include <chrono>
 #include <thread>
 
 #if defined(__x86_64__) || defined(__i386__)
@@ -97,11 +98,13 @@ FxEngine::FxEngine() {
     pushScratch_.assign(kMaxChunk * 2, 0.0f);
 }
 
-int FxEngine::openOutput(int sampleRate) {
+int FxEngine::openOutput(int sampleRate, bool shared) {
     oboe::AudioStreamBuilder b;
+    // Independent Mode uses Shared: it must coexist with other apps' playback (e.g. Spotify) on
+    // the same output; Exclusive (MMAP) is only requested for the processing sources.
     b.setDirection(oboe::Direction::Output)
         ->setPerformanceMode(oboe::PerformanceMode::LowLatency)
-        ->setSharingMode(oboe::SharingMode::Exclusive)
+        ->setSharingMode(shared ? oboe::SharingMode::Shared : oboe::SharingMode::Exclusive)
         ->setFormat(oboe::AudioFormat::Float)
         ->setChannelCount(oboe::ChannelCount::Stereo)
         ->setSampleRate(sampleRate)
@@ -155,18 +158,32 @@ void FxEngine::closeStreams() {
     if (out_) { out_->stop(); out_->close(); out_.reset(); }
 }
 
-int FxEngine::start(Source source, int sampleRate) {
-    std::lock_guard<std::mutex> lock(lifecycle_);
-    closeStreams();
-    requestedRate_ = sampleRate > 0 ? sampleRate : 48000;
-    int res = openOutput(requestedRate_);
-    if (res != 0) return res;
-    const float sr = (float)out_->getSampleRate();
+void FxEngine::prepareForRate(float sr) {
+    // Called with every stream closed (no audio callback running).
     if (!chainPrepared_ || sr != sr_) {
         sr_ = sr;
         chain_.prepare(sr_);
         chainPrepared_ = true;
+        pads_.prepare(sr_);
+        padsPrepared_ = true;
+    } else if (!padsPrepared_) {
+        pads_.prepare(sr_);
+        padsPrepared_ = true;
     }
+}
+
+int FxEngine::start(Source source, int sampleRate) {
+    std::lock_guard<std::mutex> lock(lifecycle_);
+    restartGeneration_.fetch_add(1);  // cancels any pending route-change reopen
+    closeStreams();
+    userStopped_.store(false);
+    restarting_.store(false);
+    failed_.store(false);
+    requestedRate_ = sampleRate > 0 ? sampleRate : 48000;
+    source_.store((int)source);
+    int res = openOutput(requestedRate_, source == Source::Pads);
+    if (res != 0) return res;
+    prepareForRate((float)out_->getSampleRate());
     test_.prepare(sr_);
     ring_.allocate((int)sr_);  // up to 1 s of buffered input
     underruns_.store(0);
@@ -188,29 +205,45 @@ int FxEngine::start(Source source, int sampleRate) {
 }
 
 void FxEngine::stop() {
+    userStopped_.store(true);
+    restartGeneration_.fetch_add(1);
     std::lock_guard<std::mutex> lock(lifecycle_);
     closeStreams();
+    restarting_.store(false);
 }
 
 void FxEngine::restartAsync() {
-    // Route changes (Bluetooth connect/disconnect) close the stream; reopen on a fresh thread.
-    std::thread([this] {
-        std::lock_guard<std::mutex> lock(lifecycle_);
-        if (!out_ && !in_ && !running_.load()) return;  // stopped by the user meanwhile
-        const Source src = (Source)source_.load();
-        closeStreams();
-        if (openOutput(requestedRate_) != 0) return;
-        if ((float)out_->getSampleRate() != sr_) {
-            sr_ = (float)out_->getSampleRate();
-            chain_.prepare(sr_);
-            test_.prepare(sr_);
+    // Route changes (Bluetooth connect/disconnect) close the stream; reopen it on a fresh thread,
+    // retrying with back-off (the new device may need a moment). After the last attempt the
+    // engine reports failed_ so the service/UI can show the real state instead of "active".
+    if (userStopped_.load()) return;
+    restarting_.store(true);
+    const int gen = restartGeneration_.load();
+    std::thread([this, gen] {
+        static const int kDelaysMs[] = {0, 250, 700, 1500, 3000};
+        for (int attempt = 0; attempt < 5; ++attempt) {
+            if (kDelaysMs[attempt] > 0) std::this_thread::sleep_for(std::chrono::milliseconds(kDelaysMs[attempt]));
+            std::lock_guard<std::mutex> lock(lifecycle_);
+            if (userStopped_.load() || gen != restartGeneration_.load()) return;  // stopped or restarted meanwhile
+            const Source src = (Source)source_.load();
+            closeStreams();
+            if (openOutput(requestedRate_, src == Source::Pads) != 0) continue;
+            const float sr = (float)out_->getSampleRate();
+            if (sr != sr_) { prepareForRate(sr); test_.prepare(sr_); }
+            if (src == Source::Mic && openMic() != 0) { closeStreams(); continue; }
+            if (out_->requestStart() == oboe::Result::OK) {
+                running_.store(true);
+                restarts_.fetch_add(1);
+                restarting_.store(false);
+                failed_.store(false);
+                LOGI("stream restarted after route change (attempt %d)", attempt + 1);
+                return;
+            }
+            closeStreams();
         }
-        if (src == Source::Mic && openMic() != 0) { closeStreams(); return; }
-        if (out_->requestStart() == oboe::Result::OK) {
-            running_.store(true);
-            restarts_.fetch_add(1);
-            LOGI("stream restarted after route change");
-        }
+        LOGW("stream could not be reopened after route change");
+        failed_.store(true);
+        restarting_.store(false);
     }).detach();
 }
 
@@ -256,7 +289,9 @@ oboe::DataCallbackResult FxEngine::onAudioReady(oboe::AudioStream* stream, void*
         const int n = std::min(kMaxChunk, numFrames - off);
         float* l = l_.data();
         float* r = r_.data();
-        if (src == Source::Test) {
+        if (src == Source::Pads) {
+            pads_.render(l, r, n, chain_.getGlobal(GlobalParam::Bypass) > 0.5f, chain_.getGlobal(GlobalParam::GlobalIntensity));
+        } else if (src == Source::Test) {
             const int64_t before = test_.lastClickSample();
             test_.render(l, r, n);
             const int64_t click = test_.lastClickSample();
@@ -280,7 +315,8 @@ oboe::DataCallbackResult FxEngine::onAudioReady(oboe::AudioStream* stream, void*
             }
         }
         first = false;
-        chain_.process(l, r, n);
+        if (src == Source::Pads) chain_.processMaster(l, r, n);
+        else chain_.process(l, r, n);
         // Measurement click (after the chain so effects never alter it).
         if (injectClick_.exchange(false, std::memory_order_acq_rel)) {
             clickPos_ = 0;
@@ -350,6 +386,11 @@ void FxEngine::status(float* s, int n) {
     tmp[kStRingFillMs] = (float)ring_.available() / sr_ * 1000.0f;
     tmp[kStRestarts] = (float)restarts_.load();
     tmp[kStFramesPushedK] = (float)framesPushed_.load() / 1000.0f;
+    tmp[kStRestarting] = restarting_.load() ? 1.0f : 0.0f;
+    tmp[kStFailed] = failed_.load() ? 1.0f : 0.0f;
+    tmp[kStPadsActive] = (float)pads_.activeCount();
+    tmp[kStDeviceId] = (locked && out_) ? (float)out_->getDeviceId() : -1.0f;
+    tmp[kStSharedMode] = (locked && out_ && out_->getSharingMode() == oboe::SharingMode::Shared) ? 1.0f : 0.0f;
     // Internal delay of the processed copy: time between capture of a frame and the moment it is
     // handed to the output stream, plus the output buffer. (Bluetooth adds the same latency to
     // the original and to the copy, so it does not change the offset between them.)

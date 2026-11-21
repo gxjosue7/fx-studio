@@ -46,6 +46,7 @@ class UiActions(
     val startSource: (SourceKind) -> Unit,
     val stopEngine: () -> Unit,
     val withMic: ((Boolean) -> Unit) -> Unit,
+    val openNotificationSettings: () -> Unit,
     val share: (String) -> Unit,
     val openSpotify: () -> Unit,
 )

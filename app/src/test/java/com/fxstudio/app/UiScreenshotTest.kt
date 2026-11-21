@@ -39,10 +39,10 @@ class UiScreenshotTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
     private val outDir = File("build/screenshots").apply { mkdirs() }
-    private val actions = UiActions({}, {}, { it(false) }, {}, {})
+    private val actions = UiActions({}, {}, { it(false) }, {}, {}, {})
 
     private fun graph(): AppGraph {
-        val g = AppGraph(ApplicationProvider.getApplicationContext(), loadCatalog())
+        val g = AppGraph(ApplicationProvider.getApplicationContext(), loadCatalog(), loadPads())
         g.controller.toggle("echo")
         g.controller.toggle("hall_reverb")
         g.controller.toggle("flanger")
@@ -64,15 +64,38 @@ class UiScreenshotTest {
         assertTrue(bmp.width > 0 && bmp.height > 0)
     }
 
+    private fun processGraph(): AppGraph = graph().also {
+        it.controller.updateSettings { s -> s.copy(appMode = com.fxstudio.app.state.AppMode.PROCESS) }
+    }
+
     private fun render(tab: Tab?, g: AppGraph = graph()) {
         val nav = MutableStateFlow(tab)
         compose.setContent { FxTheme { AppRoot(g, actions, nav) } }
     }
 
-    @Test fun rack() { render(Tab.RACK); shot("01-rack") }
+    @Test fun independent() { render(Tab.RACK); shot("00-modo-independente") }
 
     @Config(qualifiers = "w393dp-h2600dp-xxhdpi")
-    @Test fun rackFull() { render(Tab.RACK); shot("02-rack-longa") }
+    @Test fun independentFull() { render(Tab.RACK); shot("00b-modo-independente-longa") }
+
+    @Config(qualifiers = "w393dp-h1300dp-xxhdpi")
+    @Test fun padSheetEffect() {
+        val g = graph()
+        compose.setContent { FxTheme { Box(Modifier.background(Fx.Panel)) { com.fxstudio.app.ui.PadSheetContent(g, "echo") } } }
+        shot("00c-pad-echo")
+    }
+
+    @Config(qualifiers = "w393dp-h1000dp-xxhdpi")
+    @Test fun padSheetSound() {
+        val g = graph()
+        compose.setContent { FxTheme { Box(Modifier.background(Fx.Panel)) { com.fxstudio.app.ui.PadSheetContent(g, "src:explosion") } } }
+        shot("00d-pad-explosion")
+    }
+
+    @Test fun rack() { render(Tab.RACK, processGraph()); shot("01-rack") }
+
+    @Config(qualifiers = "w393dp-h2600dp-xxhdpi")
+    @Test fun rackFull() { render(Tab.RACK, processGraph()); shot("02-rack-longa") }
 
     @Config(qualifiers = "w393dp-h1150dp-xxhdpi")
     @Test fun effectSheet() {
@@ -98,6 +121,7 @@ class UiScreenshotTest {
         g.lab.newRun(com.fxstudio.app.validation.LabMode.B_REPLACE)
         render(Tab.LAB, g)
         compose.onNode(hasText("B")).performClick()
+        compose.waitForIdle()
         shot("06-validacao-modo-b")
     }
 

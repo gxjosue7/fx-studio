@@ -67,7 +67,7 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
-private enum class LabTab(val label: String) { A("A"), B("B"), C("C"), MATRIX("Matriz"), ENGINE("Motor") }
+private enum class LabTab(val label: String) { I("I"), A("A"), B("B"), C("C"), MATRIX("Matriz"), ENGINE("Motor") }
 
 fun verdictColor(v: Verdict?): Color = when (v) {
     Verdict.PASS -> Fx.Green
@@ -79,7 +79,7 @@ fun verdictColor(v: Verdict?): Color = when (v) {
 
 @Composable
 fun LabScreen(graph: AppGraph, actions: UiActions) {
-    var tab by rememberSaveable { mutableStateOf(LabTab.A) }
+    var tab by rememberSaveable { mutableStateOf(LabTab.I) }
     Column {
         Column(Modifier.padding(start = 12.dp, end = 12.dp, top = 12.dp)) {
             Text("VALIDAÇÃO", style = MaterialTheme.typography.titleLarge, color = Fx.Text)
@@ -93,6 +93,7 @@ fun LabScreen(graph: AppGraph, actions: UiActions) {
             }
         }
         when (tab) {
+            LabTab.I -> ModeLab(graph, actions, LabMode.I_INDEPENDENT)
             LabTab.A -> ModeLab(graph, actions, LabMode.A_PARALLEL)
             LabTab.B -> ModeLab(graph, actions, LabMode.B_REPLACE)
             LabTab.C -> ModeLab(graph, actions, LabMode.C_DIRECT)
@@ -111,6 +112,7 @@ private fun ModeLab(graph: AppGraph, actions: UiActions, mode: LabMode) {
     val runtime by AudioRuntime.state.collectAsState()
     val effects by graph.controller.effects.collectAsState()
     val directSettings by graph.direct.settings.collectAsState()
+    val padStates by graph.padStates.collectAsState()
     val scope = rememberCoroutineScope()
     var savedPath by remember { mutableStateOf<String?>(null) }
     val current = run?.takeIf { it.mode == mode }
@@ -123,7 +125,12 @@ private fun ModeLab(graph: AppGraph, actions: UiActions, mode: LabMode) {
                     Spacer(Modifier.height(4.dp))
                     Text(mode.summary, color = Fx.TextDim, style = MaterialTheme.typography.bodySmall)
                     Spacer(Modifier.height(8.dp))
-                    if (mode != LabMode.C_DIRECT) {
+                    if (mode == LabMode.I_INDEPENDENT) {
+                        val on = runtime.running && runtime.source == com.fxstudio.app.audio.SourceKind.PADS
+                        StatusChip(if (on) "Mesa independente ativa" else "Mesa inativa — ative em Efeitos › Modo Independente",
+                            if (on) Fx.Green else Fx.Amber)
+                        Spacer(Modifier.height(8.dp))
+                    } else if (mode != LabMode.C_DIRECT) {
                         val capOn = runtime.running && AudioRuntime.capture != null
                         StatusChip(if (capOn) "Captura ativa" else "Captura inativa — inicie na aba Efeitos (fonte Captura)",
                             if (capOn) Fx.Green else Fx.Amber)
@@ -168,13 +175,29 @@ private fun ModeLab(graph: AppGraph, actions: UiActions, mode: LabMode) {
                         } else if (step.id == "guided") {
                             Spacer(Modifier.height(8.dp))
                             LabProtocol.guidedEffects(mode).forEach { id ->
-                                val name = graph.controller.def(id)?.name ?: LabEngine.directLabel(id)
-                                val on = if (mode == LabMode.C_DIRECT) directOn(id, directSettings) else effects[id]?.enabled == true
+                                val name = when {
+                                    mode == LabMode.I_INDEPENDENT -> graph.controller.padDisplayName(id)
+                                    else -> graph.controller.def(id)?.name ?: LabEngine.directLabel(id)
+                                }
+                                val padIdx = graph.controller.padIndex(id)
+                                val on = when (mode) {
+                                    LabMode.C_DIRECT -> directOn(id, directSettings)
+                                    LabMode.I_INDEPENDENT -> padIdx >= 0 && padStates.getOrElse(padIdx) { 0 } != 0
+                                    else -> effects[id]?.enabled == true
+                                }
                                 Column(Modifier.padding(vertical = 4.dp)) {
                                     Row(verticalAlignment = Alignment.CenterVertically) {
                                         Text(name, color = Fx.Text, modifier = Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
-                                        GlowButton(if (on) "LIGADO" else "LIGAR", on, Fx.Cyan) {
-                                            if (mode == LabMode.C_DIRECT) toggleDirect(graph, id, !on) else graph.controller.toggle(id)
+                                        GlowButton(if (mode == LabMode.I_INDEPENDENT) (if (on) "TOCANDO" else "TOCAR") else if (on) "LIGADO" else "LIGAR", on, Fx.Cyan) {
+                                            when (mode) {
+                                                LabMode.C_DIRECT -> toggleDirect(graph, id, !on)
+                                                LabMode.I_INDEPENDENT -> {
+                                                    val r = AudioRuntime.state.value
+                                                    if (!r.running || r.source != com.fxstudio.app.audio.SourceKind.PADS) graph.requestPadsEngine()
+                                                    graph.controller.padDown(id, if (padIdx >= 0) padStates.getOrElse(padIdx) { 0 } else 0)
+                                                }
+                                                else -> graph.controller.toggle(id)
+                                            }
                                         }
                                     }
                                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -192,7 +215,7 @@ private fun ModeLab(graph: AppGraph, actions: UiActions, mode: LabMode) {
                 Panel(Modifier.fillMaxWidth()) {
                     Column {
                         SectionLabel("Questionário — o que você ouviu na JBL")
-                        LabProtocol.questions.forEach { q ->
+                        LabProtocol.questionsFor(mode).forEach { q ->
                             Text(q.text, color = Fx.Text, style = MaterialTheme.typography.bodyMedium)
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(vertical = 6.dp)) {
                                 Answer.entries.forEach { a ->

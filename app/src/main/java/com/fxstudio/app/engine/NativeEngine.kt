@@ -8,6 +8,7 @@ object NativeEngine {
     const val SOURCE_TEST = 0
     const val SOURCE_EXTERNAL = 1   // AudioPlaybackCapture frames pushed from Kotlin
     const val SOURCE_MIC = 2
+    const val SOURCE_PADS = 3       // Independent Mode: FX Studio's own sources, no input/capture
 
     const val TEST_GROOVE = 0
     const val TEST_PINK = 1
@@ -53,4 +54,18 @@ object NativeEngine {
     external fun nativeGccPhat(ref: FloatArray, sig: FloatArray, sampleRate: Int, maxLagMs: Float, minSepMs: Float, maxPeaks: Int): FloatArray
     external fun nativeDetectClicks(rec: FloatArray, sampleRate: Int): FloatArray
     external fun nativeBandRmsDb(x: FloatArray, sampleRate: Int, lo: Float, hi: Float): Float
+
+    // Independent Mode (pads). Pad index: 0..59 = effect pads (== effect slot), 60.. = sound pads.
+    external fun nativePadCatalog(): String
+    external fun nativePadConfigure(pad: Int): Boolean
+    external fun nativePadSetSource(pad: Int, source: Int)
+    external fun nativePadSetSourceParam(pad: Int, index: Int, value: Float)
+    external fun nativePadSetEffectParam(pad: Int, index: Int, value: Float)
+    external fun nativePadSetIntensity(pad: Int, value: Float)
+    external fun nativePadSetGain(pad: Int, db: Float)
+    external fun nativePadSetHold(pad: Int, hold: Boolean)
+    external fun nativePadTrigger(pad: Int)
+    external fun nativePadRelease(pad: Int)
+    external fun nativePadStopAll(cutTails: Boolean)
+    external fun nativePadStates(out: IntArray)
 }

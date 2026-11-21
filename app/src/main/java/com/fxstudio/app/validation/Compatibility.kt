@@ -28,6 +28,8 @@ object Compatibility {
     )
 
     fun of(def: EffectDef, mode: LabMode): Pair<Compat, String> = when (mode) {
+        LabMode.I_INDEPENDENT ->
+            Compat.YES to "Processa as fontes sonoras do próprio FX Studio (pad); toca por cima de qualquer áudio, sem captura."
         LabMode.A_PARALLEL ->
             if (def.parallelSafe) Compat.YES to "Aditivo: o efeito soma-se ao original que continua tocando (com o atraso medido no teste)."
             else Compat.NO to "Transforma o sinal: o original continua tocando sem o efeito, então o resultado seria duplicação."

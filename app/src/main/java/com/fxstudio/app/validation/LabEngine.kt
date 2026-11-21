@@ -64,13 +64,17 @@ class LabEngine(
         val result = try {
             when (stepId) {
                 "prep" -> prep(r.mode)
+                "control" -> captureSignal(r.mode, control = true)
                 "capture_signal" -> captureSignal(r.mode)
+                "multi_pads" -> multiPads()
+                "route" -> routeStep()
                 "duplication" -> duplication(r.mode)
                 "latency" -> latency()
                 "effect_audible" -> when (r.mode) {
                     LabMode.A_PARALLEL -> echoAudibleParallel(r)
                     LabMode.B_REPLACE -> lowpassAudible("Low Pass do FX Studio na cópia", { on -> nativeLowpass(on) })
                     LabMode.C_DIRECT -> directLowpass("sessão do Spotify")
+                    LabMode.I_INDEPENDENT -> StepResult(stepId, Verdict.SKIPPED, "Não se aplica")
                 }
                 "session" -> sessionStep()
                 "attach" -> attachStep()
@@ -93,50 +97,77 @@ class LabEngine(
         val running = AudioRuntime.state.value
         val d = linkedMapOf(
             "saida" to route.label,
+            "saida_determinada_por" to route.source,
+            "saida_observacoes" to route.note.ifBlank { "-" },
             "spotify" to (spotify ?: "não instalado"),
-            "players_ativos" to pb.activeMediaPlayers.toString(),
-            "players_com_captura_bloqueada" to pb.captureBlockedPlayers.toString(),
+            "players_registrados_qualquer_estado" to pb.registeredMediaPlayers.toString(),
+            "players_com_politica_restritiva" to "${pb.playersWithRestrictedPolicy} (não detecta bloqueio declarado no manifesto)",
+            "midia_tocando" to if (pb.musicActive) "sim (inclui o FX Studio)" else "não",
             "motor" to if (running.running) "rodando (${running.source?.label})" else "parado",
         )
         val problems = mutableListOf<String>()
-        if (!route.bluetooth) problems += "saída não é Bluetooth (${route.label})"
+        if (!route.bluetooth) problems += "saída não identificada como Bluetooth (${route.label})"
+        if (!route.micCanHear) problems += "a saída parece ser fone de ouvido: o microfone não consegue ouvir"
         if (spotify == null) problems += "Spotify oficial não encontrado"
-        if (pb.activeMediaPlayers == 0) problems += "nenhuma reprodução de mídia ativa detectada"
-        if (mode != LabMode.C_DIRECT && AudioRuntime.capture == null) problems += "captura não está ativa (toque em Iniciar captura)"
+        if (!pb.musicActive) problems += "nenhuma mídia tocando no momento"
+        when (mode) {
+            LabMode.I_INDEPENDENT ->
+                if (!running.running || running.source != com.fxstudio.app.audio.SourceKind.PADS) problems += "mesa independente não está ativa (ATIVAR MESA)"
+            LabMode.C_DIRECT -> Unit
+            else -> if (AudioRuntime.capture == null) problems += "captura não está ativa (toque em Iniciar captura)"
+        }
         when (mode) {
             LabMode.A_PARALLEL -> fx.updateGlobals { it.copy(parallel = true, bypass = false) }
             LabMode.B_REPLACE -> fx.updateGlobals { it.copy(parallel = false, bypass = false) }
-            LabMode.C_DIRECT -> Unit
+            else -> Unit
         }
-        if (mode != LabMode.C_DIRECT) d["modo_saida"] = if (mode == LabMode.A_PARALLEL) "paralelo (só o efeito)" else "completo (substituição)"
+        if (mode == LabMode.A_PARALLEL || mode == LabMode.B_REPLACE) d["modo_saida"] = if (mode == LabMode.A_PARALLEL) "paralelo (só o efeito)" else "completo (substituição)"
         return if (problems.isEmpty()) StepResult("prep", Verdict.PASS, "Ambiente pronto: ${route.label}, Spotify $spotify", d)
         else StepResult("prep", Verdict.WARN, "Pendências: ${problems.joinToString("; ")}", d)
     }
 
-    private suspend fun captureSignal(mode: LabMode): StepResult {
-        val cap = AudioRuntime.capture ?: return StepResult("capture_signal", Verdict.FAIL, "Captura não está ativa.")
+    private suspend fun captureSignal(mode: LabMode, control: Boolean = false): StepResult {
+        val id = if (control) "control" else "capture_signal"
+        val cap = AudioRuntime.capture ?: return StepResult(id, Verdict.FAIL, "Captura não está ativa.")
         val levels = mutableListOf<Float>()
         val f0 = cap.framesRead
+        val c0 = cap.chunks
+        val nz0 = cap.nonZeroChunks
         repeat(50) { delay(100); levels += cap.levelDb }
         val maxDb = levels.maxOrNull() ?: -120f
         val avg = levels.average().toFloat()
         val frames = cap.framesRead - f0
+        val chunks = cap.chunks - c0
+        val nonZero = cap.nonZeroChunks - nz0
+        val digitalSilence = chunks > 0 && nonZero == 0L
         val pb = playback.info.value
-        val d = mapOf(
-            "nivel_max_dbfs" to "%.1f".format(maxDb), "nivel_medio_dbfs" to "%.1f".format(avg),
-            "frames_capturados_5s" to frames.toString(),
-            "players_ativos" to pb.activeMediaPlayers.toString(),
-            "players_com_captura_bloqueada" to pb.captureBlockedPlayers.toString(),
+        val d = linkedMapOf(
+            "nivel_max_dbfs" to if (digitalSilence) "silêncio digital (todas as amostras = 0)" else "%.1f".format(maxDb),
+            "nivel_medio_dbfs" to if (digitalSilence) "-" else "%.1f".format(avg),
+            "frames_capturados_5s" to "$frames (${"%.0f".format(frames / 5.0)} por segundo)",
+            "blocos_com_amostra_nao_nula" to "$nonZero de $chunks",
+            "players_registrados_qualquer_estado" to pb.registeredMediaPlayers.toString(),
             "erro_captura" to (cap.error ?: "-"),
         )
+        if (frames < sr * 3) return StepResult(id, Verdict.FAIL, "A captura parou de entregar áudio ($frames frames em 5 s).", d)
+        if (control) {
+            return when {
+                digitalSilence -> StepResult(id, Verdict.FAIL,
+                    "Zeros também com o outro app: a captura não recebe áudio de nenhum app (restrição do sistema/HyperOS, ou nada tocando).", d)
+                maxDb > -60f -> StepResult(id, Verdict.PASS,
+                    "Captura funciona com outro app (pico %.1f dBFS). Zeros com o Spotify indicam bloqueio pela política do próprio Spotify.".format(maxDb), d)
+                else -> StepResult(id, Verdict.WARN, "Sinal muito baixo (pico %.1f dBFS): confira se o outro app estava tocando.".format(maxDb), d)
+            }
+        }
         val ctx = if (mode == LabMode.B_REPLACE) " com o Spotify silenciado" else ""
         return when {
-            frames < sr * 3 -> StepResult("capture_signal", Verdict.FAIL, "A captura parou de entregar áudio ($frames frames em 5 s).", d)
-            maxDb > -50f -> StepResult("capture_signal", Verdict.PASS, "Música capturada$ctx (pico %.1f dBFS).".format(maxDb), d)
-            maxDb > -75f -> StepResult("capture_signal", Verdict.WARN, "Sinal capturado muito baixo$ctx (pico %.1f dBFS).".format(maxDb), d)
-            else -> StepResult("capture_signal", Verdict.FAIL,
-                if (mode == LabMode.B_REPLACE) "Silêncio: ao silenciar o Spotify, a captura também ficou muda. Substituição inviável neste aparelho."
-                else "Silêncio total: o Spotify (ou o sistema) não permite capturar o áudio dele neste aparelho.", d)
+            digitalSilence -> StepResult(id, Verdict.FAIL,
+                (if (mode == LabMode.B_REPLACE) "Buffers digitalmente zerados com o Spotify silenciado. "
+                else "Buffers digitalmente zerados: a sessão de captura funciona, mas nenhum áudio capturável está sendo mixado. ") +
+                    "Causa mais provável: o app de origem não permite captura por terceiros. Compare com o Controle positivo.", d)
+            maxDb > -50f -> StepResult(id, Verdict.PASS, "Música capturada$ctx (pico %.1f dBFS).".format(maxDb), d)
+            maxDb > -75f -> StepResult(id, Verdict.WARN, "Sinal capturado muito baixo$ctx (pico %.1f dBFS).".format(maxDb), d)
+            else -> StepResult(id, Verdict.FAIL, "Sinal capturado praticamente inaudível$ctx (pico %.1f dBFS).".format(maxDb), d)
         }
     }
 
@@ -170,6 +201,11 @@ class LabEngine(
             fx.updateGlobals { it.copy(masterDb = -60f) }
             delay(400)
             val (micA, tapA, tA) = recordWithTap(6f)
+            if (tapA.none { it != 0f }) {
+                return StepResult("duplication", Verdict.FAIL,
+                    "Impossível medir: a captura entregou somente zeros, então não há referência para encontrar a música no microfone. " +
+                        "(Isso não significa que o microfone falhou.)", mapOf("mic_fonte" to micA.source, "nivel_mic_db" to "%.1f".format(rmsDb(micA.samples))))
+            }
             fx.updateGlobals { saved.copy(masterDb = 0f, bypass = true, parallel = false) }
             delay(600)
             val (micB, tapB, tB) = recordWithTap(6f)
@@ -342,6 +378,101 @@ class LabEngine(
         }
     }
 
+    private fun padsRunning(): Boolean {
+        val rt = AudioRuntime.state.value
+        return rt.running && rt.source == com.fxstudio.app.audio.SourceKind.PADS
+    }
+
+    /** Independent Mode: 10 pads at once for 8 s; measures CPU, XRuns, clipping, limiter, NaN resets. */
+    private suspend fun multiPads(): StepResult {
+        if (!padsRunning()) return StepResult("multi_pads", Verdict.FAIL, "Ative a mesa independente (Modo Independente › ATIVAR MESA).")
+        val padIds = listOf("src:drone", "src:groove", "src:siren", "src:riser", "src:explosion", "src:airhorn", "echo", "hall_reverb", "flanger", "scratch")
+            .filter { fx.padIndex(it) >= 0 }
+        val before = status()
+        val saved = fx.globals.value
+        fx.updateGlobals { it.copy(masterDb = saved.masterDb - 12f) }
+        padIds.forEach { fx.padDown(it, com.fxstudio.app.state.FxController.PAD_IDLE) }
+        var cpuMax = 0f
+        var cpuSum = 0f
+        var n = 0
+        var padsMax = 0
+        var minGain = 1f
+        try {
+            repeat(32) {
+                delay(250)
+                val s = status()
+                cpuMax = max(cpuMax, s.cpuLoadPercent)
+                cpuSum += s.cpuLoadPercent
+                n++
+                padsMax = max(padsMax, s.padsActive)
+                minGain = kotlin.math.min(minGain, s.limiterGain)
+            }
+        } finally {
+            fx.padsAllOff()
+            fx.updateGlobals { saved }
+        }
+        val after = status()
+        val xruns = if (before.xruns >= 0 && after.xruns >= 0) after.xruns - before.xruns else -1
+        val d = linkedMapOf(
+            "pads_disparados" to padIds.size.toString(), "pads_ativos_max" to padsMax.toString(),
+            "cpu_callback_media" to "%.1f%%".format(if (n > 0) cpuSum / n else 0f), "cpu_callback_max" to "%.1f%%".format(cpuMax),
+            "xruns_durante_teste" to if (xruns >= 0) xruns.toString() else "indisponível",
+            "eventos_clipping" to (after.clipEvents - before.clipEvents).toString(),
+            "limitador_reducao_max_db" to "%.1f".format(20 * log10(minGain.coerceIn(1e-4f, 1f))),
+            "resets_nan" to (after.nanResets - before.nanResets).toString(),
+            "api" to after.audioApi, "compartilhado" to if (after.sharedMode) "sim" else "não",
+        )
+        val problems = mutableListOf<String>()
+        if (xruns > 0) problems += "$xruns falhas de buffer (XRuns)"
+        if (cpuMax >= 80f) problems += "CPU do callback chegou a %.0f%%".format(cpuMax)
+        if (padsMax < padIds.size - 1) problems += "só $padsMax de ${padIds.size} pads soaram juntos"
+        if (after.nanResets > before.nanResets) problems += "resets de NaN"
+        return if (problems.isEmpty()) StepResult("multi_pads", Verdict.PASS,
+            "${padIds.size} pads simultâneos sem falhas (CPU máx. %.0f%%).".format(cpuMax), d)
+        else StepResult("multi_pads", Verdict.WARN, problems.joinToString("; "), d)
+    }
+
+    /** Independent Mode: a drone plays for 40 s while the user switches the output; checks recovery. */
+    private suspend fun routeStep(): StepResult {
+        if (!padsRunning()) return StepResult("route", Verdict.FAIL, "Ative a mesa independente (Modo Independente › ATIVAR MESA).")
+        val start = status()
+        val seen = mutableListOf("${routes.route.value.label} (id ${start.deviceId})")
+        var lastDev = start.deviceId
+        var sawRestarting = false
+        var failed = false
+        fx.padDown("src:drone", com.fxstudio.app.state.FxController.PAD_IDLE)
+        try {
+            repeat(80) {
+                delay(500)
+                val s = status()
+                if (s.restarting) sawRestarting = true
+                if (s.failed) failed = true
+                if (s.deviceId > 0 && s.deviceId != lastDev) {
+                    lastDev = s.deviceId
+                    routes.updateFromStream(s.deviceId)
+                    seen += "${routes.route.value.label} (id ${s.deviceId})"
+                }
+            }
+        } finally {
+            fx.padStop("src:drone")
+        }
+        val end = status()
+        val changes = seen.size - 1
+        val d = linkedMapOf(
+            "rotas_observadas" to seen.joinToString(" → "),
+            "reaberturas_do_stream" to (end.restarts - start.restarts).toString(),
+            "estado_reconectando_visto" to if (sawRestarting) "sim" else "não",
+            "falha_de_reabertura" to if (failed) "sim" else "não",
+            "motor_ativo_no_fim" to if (end.running) "sim" else "não",
+        )
+        return when {
+            failed -> StepResult("route", Verdict.FAIL, "O motor não conseguiu reabrir a saída após a troca de rota.", d)
+            !end.running -> StepResult("route", Verdict.FAIL, "O motor terminou o teste parado.", d)
+            changes == 0 -> StepResult("route", Verdict.WARN, "Nenhuma troca de rota foi observada durante os 40 s (a saída foi trocada?).", d)
+            else -> StepResult("route", Verdict.PASS, "O FX Studio acompanhou $changes troca(s) de rota e seguiu tocando.", d)
+        }
+    }
+
     private fun sessionStep(): StepResult {
         val all = SessionRegistry.sessions.value
         val log = SessionRegistry.log.value.take(15)
@@ -417,13 +548,13 @@ class LabEngine(
             sb.appendLine()
         }
         sb.appendLine("## Questionário (escuta na JBL)")
-        LabProtocol.questions.forEach { q -> sb.appendLine("- ${q.text} **${r.answers[q.id]?.label ?: "-"}**") }
+        LabProtocol.questionsFor(r.mode).forEach { q -> sb.appendLine("- ${q.text} **${r.answers[q.id]?.label ?: "-"}**") }
         sb.appendLine("- Qualidade percebida (1–5): **${if (r.quality > 0) r.quality else "-"}**")
         if (r.notes.isNotBlank()) sb.appendLine("- Observações: ${r.notes}")
         sb.appendLine()
         sb.appendLine("## Escuta guiada por efeito")
         LabProtocol.guidedEffects(r.mode).forEach { id ->
-            val name = catalog.byId(id)?.name ?: directLabel(id)
+            val name = if (id.startsWith("src:")) fx.padDisplayName(id) else catalog.byId(id)?.name ?: directLabel(id)
             sb.appendLine("- $name: **${r.heard[id]?.label ?: "não testado"}**")
         }
         sb.appendLine()

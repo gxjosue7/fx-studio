@@ -8,12 +8,14 @@ import android.media.projection.MediaProjectionConfig
 import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import com.fxstudio.app.audio.FxAudioService
@@ -42,6 +44,7 @@ class MainActivity : ComponentActivity() {
         val micOk = result[Manifest.permission.RECORD_AUDIO] ?: hasMic()
         afterPermissions?.invoke(micOk)
         afterPermissions = null
+        refreshNotificationState()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -52,9 +55,11 @@ class MainActivity : ComponentActivity() {
             startSource = ::startSource,
             stopEngine = { FxAudioService.stop(this) },
             withMic = { block -> withMicPermission(block) },
+            openNotificationSettings = ::openNotificationSettings,
             share = ::shareText,
             openSpotify = ::openSpotify,
         )
+        graph.requestPadsEngineHandler = { startSource(SourceKind.PADS) }
         setContent { FxTheme { AppRoot(graph, actions, navRequest) } }
         lifecycleScope.launch {
             graph.controller.settings.collect { s ->
@@ -70,6 +75,22 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onStart() { super.onStart(); graph.uiVisible = true }
+    override fun onResume() { super.onResume(); refreshNotificationState() }
+
+    /** Notifications allowed at app level AND the engine channel not blocked by the user. */
+    private fun refreshNotificationState() {
+        val nmc = NotificationManagerCompat.from(this)
+        val channel = nmc.getNotificationChannel(FxAudioService.CHANNEL_ID)
+        graph.notificationsVisible.value = nmc.areNotificationsEnabled() &&
+            (channel == null || channel.importance != android.app.NotificationManager.IMPORTANCE_NONE)
+    }
+
+    private fun openNotificationSettings() {
+        val i = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+        runCatching { startActivity(i) }.onFailure {
+            startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.fromParts("package", packageName, null)))
+        }
+    }
     override fun onStop() { graph.uiVisible = false; super.onStop() }
 
     /** A player (e.g. Spotify's Equalizer setting) opened FX Studio as its effect panel. */
@@ -83,21 +104,31 @@ class MainActivity : ComponentActivity() {
 
     private fun hasMic() = ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
 
+    private fun needsNotificationPermission() = Build.VERSION.SDK_INT >= 33 &&
+        ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+
+    /** Microphone (+ notifications) — only for sources/measurements that really record audio. */
     private fun withMicPermission(block: (Boolean) -> Unit) {
         val needed = buildList {
             if (!hasMic()) add(Manifest.permission.RECORD_AUDIO)
-            if (Build.VERSION.SDK_INT >= 33 &&
-                ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-            ) add(Manifest.permission.POST_NOTIFICATIONS)
+            if (needsNotificationPermission()) add(Manifest.permission.POST_NOTIFICATIONS)
         }
         if (needed.isEmpty()) { block(true); return }
         afterPermissions = block
         permissionLauncher.launch(needed.toTypedArray())
     }
 
+    /** Notifications only (the service runs either way; without it the notice is hidden from the shade). */
+    private fun withNotificationPermission(block: () -> Unit) {
+        if (!needsNotificationPermission()) { block(); return }
+        afterPermissions = { block() }
+        permissionLauncher.launch(arrayOf(Manifest.permission.POST_NOTIFICATIONS))
+    }
+
     private fun startSource(kind: SourceKind) {
         when (kind) {
-            SourceKind.TEST -> withMicPermission { FxAudioService.start(this, SourceKind.TEST) }  // asks only for notifications if needed
+            SourceKind.PADS -> withNotificationPermission { FxAudioService.start(this, SourceKind.PADS) }
+            SourceKind.TEST -> withNotificationPermission { FxAudioService.start(this, SourceKind.TEST) }
             SourceKind.MIC -> withMicPermission { ok ->
                 if (ok) FxAudioService.start(this, SourceKind.MIC)
                 else Toast.makeText(this, "Permissão de microfone necessária", Toast.LENGTH_SHORT).show()
