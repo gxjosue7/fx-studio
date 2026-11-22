@@ -180,6 +180,8 @@ FX_JNI(void, nativeDrumRelease)(JNIEnv*, jobject, jint pad) { FxEngine::instance
 
 FX_JNI(void, nativeDrumStopAll)(JNIEnv*, jobject) { FxEngine::instance().drums().stopAll(); }
 
+FX_JNI(void, nativeDrumResetPadStates)(JNIEnv*, jobject) { FxEngine::instance().drums().resetPadStates(); }
+
 FX_JNI(void, nativeDrumPerform)(JNIEnv*, jobject, jint action, jfloat velocity) {
     FxEngine::instance().drums().perform(action, velocity);
 }
@@ -241,13 +243,14 @@ FX_JNI(jboolean, nativeDrumLoadSample)(JNIEnv* env, jobject, jint slot, jfloatAr
 FX_JNI(void, nativeDrumClearSample)(JNIEnv*, jobject, jint slot) { FxEngine::instance().drums().clearSample(slot); }
 
 // out[0] current step (-1 stopped), [1] playing, [2] pattern version, [3] active voices,
-// [4] dropped events, [5 + pad] pad level (0..1), [5 + maxPads + pad] trigger count.
+// [4] dropped events, [5 + pad] pad level (0..1), [5 + maxPads + pad] trigger count,
+// [5 + 2 * maxPads + pad] repeat active (0/1), [5 + 3 * maxPads] stale (expired) live events.
 // Also frees effect instances / samples retired by the audio thread.
 FX_JNI(void, nativeDrumPoll)(JNIEnv* env, jobject, jfloatArray out) {
     auto& d = FxEngine::instance().drums();
     d.collect();
     constexpr int P = fx::DrumEngine::kMaxPads;
-    float tmp[5 + 2 * P];
+    float tmp[6 + 3 * P];
     tmp[0] = (float)d.currentStep();
     tmp[1] = d.playing() ? 1.0f : 0.0f;
     tmp[2] = (float)(d.patternVersion() & 0xFFFFFF);
@@ -256,7 +259,9 @@ FX_JNI(void, nativeDrumPoll)(JNIEnv* env, jobject, jfloatArray out) {
     for (int i = 0; i < P; ++i) {
         tmp[5 + i] = d.padLevel(i);
         tmp[5 + P + i] = (float)(d.triggerCount(i) & 0xFFFFFF);
+        tmp[5 + 2 * P + i] = d.repeatActive(i) ? 1.0f : 0.0f;
     }
-    const jsize n = std::min<jsize>(env->GetArrayLength(out), 5 + 2 * P);
+    tmp[5 + 3 * P] = (float)(d.staleEvents() & 0xFFFFFF);
+    const jsize n = std::min<jsize>(env->GetArrayLength(out), 6 + 3 * P);
     env->SetFloatArrayRegion(out, 0, n, tmp);
 }

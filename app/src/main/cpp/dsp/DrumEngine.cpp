@@ -1,5 +1,6 @@
 #include "DrumEngine.h"
 
+#include <chrono>
 #include <cstdio>
 #include <cstring>
 
@@ -81,6 +82,8 @@ struct DrumEngine::Pad {
     bool repeatOn = false;
     double repeatNext = 0.0;
     float repeatVel = 1.0f;
+    int lastSound = -1;                 // audio-side copy: a change cancels the pad's repeat/scheduled hits
+    std::atomic<bool> repeatPub{false};  // published for the UI (pad visibly repeating)
     Pad() {
         for (int k = 0; k < kPadParamCount; ++k) p[k].store(kPadRanges[k].def);
         for (auto& s : slots) s = std::make_unique<Slot>();
@@ -191,6 +194,13 @@ void DrumEngine::prepare(float sampleRate) {
     stopFade_ = -1.0f;
     curStepPub_.store(-1);
     seenConfig_ = 0;
+    seenReset_ = resetEpoch_.load();
+    {
+        // Taps queued while no stream was running must not fire when it (re)starts.
+        std::lock_guard<std::mutex> ev(events_);
+        ringHead_.store(ringTail_.load());
+    }
+    for (auto& p : pads_) { p->lastSound = p->sound.load(); p->repeatPub.store(false); }
     prepared_ = true;
 }
 
@@ -232,12 +242,17 @@ void DrumEngine::pushEvent(const Event& e) {
     ringTail_.store(next, std::memory_order_release);
 }
 
+int64_t DrumEngine::steadyNowNs() {
+    return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
 void DrumEngine::trigger(int pad, float velocity) {
     if (pad < 0 || pad >= kMaxPads || !std::isfinite(velocity)) return;
     Event e;
     e.kind = 0;
     e.pad = pad;
     e.vel = clampf(velocity, 0.0f, 1.0f);
+    e.ns = clock_();
     pushEvent(e);
 }
 
@@ -246,12 +261,14 @@ void DrumEngine::release(int pad) {
     Event e;
     e.kind = 1;
     e.pad = pad;
+    e.ns = clock_();
     pushEvent(e);
 }
 
 void DrumEngine::stopAll() {
     Event e;
     e.kind = 2;
+    e.ns = clock_();
     pushEvent(e);
 }
 
@@ -261,7 +278,13 @@ void DrumEngine::perform(int action, float velocity) {
     e.kind = 3;
     e.pad = action;
     e.vel = clampf(std::isfinite(velocity) ? velocity : 1.0f, 0.0f, 1.0f);
+    e.origin = kPerform;
+    e.ns = clock_();
     pushEvent(e);
+}
+
+bool DrumEngine::repeatActive(int pad) const {
+    return pad >= 0 && pad < kMaxPads && pads_[(size_t)pad]->repeatPub.load(std::memory_order_relaxed);
 }
 
 DrumEngine::Slot* DrumEngine::slotFor(int target, int slot) {
@@ -478,6 +501,16 @@ void DrumEngine::cancelPad(int pad) {
         if (schedUsed_[i] && sched_[i].kind == 0 && sched_[i].pad == pad) { schedUsed_[i] = false; --schedCount_; }
 }
 
+void DrumEngine::cancelOrigin(int origin) {
+    for (int i = 0; i < kSched; ++i)
+        if (schedUsed_[i] && sched_[i].kind == 0 && sched_[i].origin == origin) { schedUsed_[i] = false; --schedCount_; }
+}
+
+void DrumEngine::cancelAllHits() {
+    for (int i = 0; i < kSched; ++i)
+        if (schedUsed_[i] && sched_[i].kind == 0) { schedUsed_[i] = false; --schedCount_; }
+}
+
 int DrumEngine::findPadInGroup(int group, int nth) const {
     const auto& reg = drumRegistry();
     int found = 0;
@@ -496,26 +529,28 @@ int DrumEngine::findPadInGroup(int group, int nth) const {
     return -1;
 }
 
-void DrumEngine::scheduleRoll(int pad, float vel, double at, float stepBeats, int hits, float v0, float v1) {
+void DrumEngine::scheduleRoll(int pad, float vel, double at, float stepBeats, int hits, float v0, float v1, int origin) {
     const double len = beatsToSamples(stepBeats);
     for (int k = 0; k < hits; ++k) {
         Event e;
         e.kind = 0;
         e.pad = pad;
         e.fromFx = true;
+        e.origin = origin;
         e.at = at + len * k;
         e.vel = vel * lerpf(v0, v1, hits > 1 ? (float)k / (float)(hits - 1) : 1.0f);
         schedule(e);
     }
 }
 
-void DrumEngine::schedulePhrase(int pad, int phrase, float vel, double at) {
+void DrumEngine::schedulePhrase(int pad, int phrase, float vel, double at, int origin) {
     auto rec = [](const char* id) { return std::max(0, findDrum(id)); };
     auto hit = [&](double stepPos, int recipe, float v) {
         Event e;
         e.kind = 0;
         e.pad = pad;
         e.fromFx = true;
+        e.origin = origin;
         e.recipe = recipe;
         e.vel = vel * v;
         e.at = at + beatsToSamples(stepPos * 0.25);  // stepPos in 1/16 notes
@@ -558,7 +593,7 @@ void DrumEngine::schedulePhrase(int pad, int phrase, float vel, double at) {
     }
 }
 
-void DrumEngine::scheduleNoteFx(int pad, float vel, double at) {
+void DrumEngine::scheduleNoteFx(int pad, float vel, double at, int origin) {
     const Pad& p = *pads_[(size_t)pad];
     const int fx = (int)(p.get(kNoteFx) + 0.5f);
     if (fx == kFxNone) return;
@@ -570,6 +605,7 @@ void DrumEngine::scheduleNoteFx(int pad, float vel, double at) {
         e.kind = 0;
         e.pad = pad;
         e.fromFx = true;
+        e.origin = origin;
         e.at = at + t;
         e.vel = clampf(v, 0.0f, 1.0f);
         schedule(e);
@@ -592,7 +628,7 @@ void DrumEngine::scheduleNoteFx(int pad, float vel, double at) {
     }
 }
 
-void DrumEngine::startHit(int pad, float vel, int offset, int recipe, bool fromFx) {
+void DrumEngine::startHit(int pad, float vel, int offset, int recipe, bool fromFx, int origin) {
     if (pad < 0 || pad >= kMaxPads) return;
     Pad& p = *pads_[(size_t)pad];
     const auto& reg = drumRegistry();
@@ -610,7 +646,7 @@ void DrumEngine::startHit(int pad, float vel, int offset, int recipe, bool fromF
     }
     if (rec >= (int)reg.size()) return;
     if (!smp && recipe < 0 && reg[(size_t)rec].phrase != DrumPhrase::None) {
-        schedulePhrase(pad, (int)reg[(size_t)rec].phrase, vel, (double)offset);
+        schedulePhrase(pad, (int)reg[(size_t)rec].phrase, vel, (double)offset, origin);
         p.triggers.fetch_add(1, std::memory_order_relaxed);
         return;
     }
@@ -659,7 +695,7 @@ void DrumEngine::startHit(int pad, float vel, int offset, int recipe, bool fromF
     p.triggers.fetch_add(1, std::memory_order_relaxed);
     for (auto& s : p.slots)
         if (s->cur && s->cur->fx && s->enabled.load(std::memory_order_relaxed) && chainEffectRetriggers(s->cur->type)) s->cur->fx->onActivate();
-    if (!fromFx) scheduleNoteFx(pad, vel, (double)offset);
+    if (!fromFx) scheduleNoteFx(pad, vel, (double)offset, origin);
 }
 
 void DrumEngine::stopNow() {
@@ -676,8 +712,8 @@ void DrumEngine::handleEvent(const Event& e, int offset) {
     switch (e.kind) {
         case 0: {
             if (stopFade_ >= 0.0f) return;
-            if (e.fromFx) { startHit(e.pad, e.vel, offset, e.recipe, true); return; }
-            if (e.recipe == kSeqHit) { startHit(e.pad, e.vel, offset, -1, false); return; }  // sequencer step
+            if (e.fromFx) { startHit(e.pad, e.vel, offset, e.recipe, true, e.origin); return; }
+            if (e.recipe == kSeqHit) { startHit(e.pad, e.vel, offset, -1, false, kSequencer); return; }  // sequencer step
             Pad& p = *pads_[(size_t)e.pad];
             const int mode = (int)(p.get(kMode) + 0.5f);
             // live hit while recording: written into the pattern at the quantised step
@@ -703,7 +739,7 @@ void DrumEngine::handleEvent(const Event& e, int offset) {
                 p.repeatVel = e.vel;
                 p.repeatNext = offset + div;
             }
-            startHit(e.pad, e.vel, offset, -1, false);
+            startHit(e.pad, e.vel, offset, -1, false, kLive);
             break;
         }
         case 1: {
@@ -731,29 +767,29 @@ void DrumEngine::handleEvent(const Event& e, int offset) {
             if (action == kPerfSnareRoll) {
                 const int p = findPadInGroup((int)DrumGroup::Snare, 0);
                 if (p >= 0) {
-                    scheduleRoll(p, e.vel, at, 0.25f, 4, 0.35f, 0.55f);
-                    scheduleRoll(p, e.vel, at + beatsToSamples(1.0), 0.125f, 8, 0.6f, 1.0f);
+                    scheduleRoll(p, e.vel, at, 0.25f, 4, 0.35f, 0.55f, kPerform);
+                    scheduleRoll(p, e.vel, at + beatsToSamples(1.0), 0.125f, 8, 0.6f, 1.0f, kPerform);
                 } else if ((fallback((int)DrumGroup::Snare)) >= 0) {
-                    schedulePhrase(fallback((int)DrumGroup::Snare), (int)DrumPhrase::SnareRoll, e.vel, at);
+                    schedulePhrase(fallback((int)DrumGroup::Snare), (int)DrumPhrase::SnareRoll, e.vel, at, kPerform);
                 }
             } else if (action == kPerfKickRoll) {
                 const int p = findPadInGroup((int)DrumGroup::Kick, 0);
                 if (p >= 0) {
-                    scheduleRoll(p, e.vel, at, 0.25f, 4, 0.5f, 0.7f);
-                    scheduleRoll(p, e.vel, at + beatsToSamples(1.0), 0.125f, 8, 0.7f, 1.0f);
+                    scheduleRoll(p, e.vel, at, 0.25f, 4, 0.5f, 0.7f, kPerform);
+                    scheduleRoll(p, e.vel, at + beatsToSamples(1.0), 0.125f, 8, 0.7f, 1.0f, kPerform);
                 } else if (fallback((int)DrumGroup::Kick) >= 0) {
-                    schedulePhrase(fallback((int)DrumGroup::Kick), (int)DrumPhrase::KickRoll, e.vel, at);
+                    schedulePhrase(fallback((int)DrumGroup::Kick), (int)DrumPhrase::KickRoll, e.vel, at, kPerform);
                 }
             } else if (action == kPerfHatRoll) {
                 const int p = findPadInGroup((int)DrumGroup::HiHat, 0);
                 if (p >= 0) {
-                    scheduleRoll(p, e.vel, at, 1.0f / 12.0f, 12, 0.55f, 0.95f);
+                    scheduleRoll(p, e.vel, at, 1.0f / 12.0f, 12, 0.55f, 0.95f, kPerform);
                 } else if (fallback((int)DrumGroup::HiHat) >= 0) {
                     const int fp = fallback((int)DrumGroup::HiHat);
                     const int r = std::max(0, findDrum("hat_closed"));
                     const double len = beatsToSamples(1.0 / 12.0);
                     for (int k = 0; k < 12; ++k) {
-                        Event x; x.kind = 0; x.pad = fp; x.fromFx = true; x.recipe = r; x.at = at + len * k;
+                        Event x; x.kind = 0; x.pad = fp; x.fromFx = true; x.origin = kPerform; x.recipe = r; x.at = at + len * k;
                         x.vel = e.vel * lerpf(0.55f, 0.95f, (float)k / 11.0f);
                         schedule(x);
                     }
@@ -767,13 +803,13 @@ void DrumEngine::handleEvent(const Event& e, int offset) {
                     const int seq[16] = {sn, sn, sn, sn, hi, hi, mid, mid, lo, lo, sn, hi, sn, mid, lo, lo};
                     const double len = beatsToSamples(0.25);
                     for (int k = 0; k < 16; ++k) {
-                        Event x; x.kind = 0; x.pad = seq[k]; x.fromFx = true; x.at = at + len * k;
+                        Event x; x.kind = 0; x.pad = seq[k]; x.fromFx = true; x.origin = kPerform; x.at = at + len * k;
                         x.vel = e.vel * (0.65f + 0.35f * (float)k / 15.0f);
                         schedule(x);
                     }
                 } else {
                     const int fp = fallback((int)DrumGroup::Snare);
-                    if (fp >= 0) schedulePhrase(fp, (int)DrumPhrase::Fill, e.vel, at);
+                    if (fp >= 0) schedulePhrase(fp, (int)DrumPhrase::Fill, e.vel, at, kPerform);
                 }
             }
             break;
@@ -805,7 +841,7 @@ void DrumEngine::randomPerc(int offset, float vel) {
     }
     if (cnt == 0) return;
     const int pick = list[(int)(rand01() * (float)cnt) % cnt];
-    startHit(pick, vel, offset, -1, true);
+    startHit(pick, vel, offset, -1, true, kSequencer);
 }
 
 void DrumEngine::fireStep(int step, int offset) {
@@ -825,7 +861,7 @@ void DrumEngine::fireStep(int step, int offset) {
             vel *= 1.0f - hum * 0.3f * rnd();
             const double jitter = hum * rnd() * 0.012 * sr_;
             if (jitter >= 1.0) {
-                Event e; e.kind = 0; e.pad = t; e.vel = vel; e.at = offset + jitter; e.recipe = kSeqHit;
+                Event e; e.kind = 0; e.pad = t; e.vel = vel; e.at = offset + jitter; e.recipe = kSeqHit; e.origin = kSequencer;
                 schedule(e);
                 continue;
             }
@@ -913,13 +949,43 @@ void DrumEngine::processBlock(float* outL, float* outR, int n) {
     }
     if (configEpoch_.load(std::memory_order_acquire) != seenConfig_) installPending();
 
+    // ---- pad state guards --------------------------------------------------------------------
+    // A pad whose sound or mode changed (kit load, reorder, new sound, mode edit) loses its
+    // repeat and its pending scheduled hits: they belonged to the previous configuration.
+    const uint32_t re = resetEpoch_.load(std::memory_order_acquire);
+    if (re != seenReset_) {
+        seenReset_ = re;
+        for (auto& p : pads_) p->repeatOn = false;
+        cancelAllHits();
+    }
+    for (int i = 0; i < kMaxPads; ++i) {
+        Pad& p = *pads_[(size_t)i];
+        const int snd = p.sound.load(std::memory_order_relaxed);
+        if (snd != p.lastSound) {
+            p.lastSound = snd;
+            p.repeatOn = false;
+            cancelPad(i);
+        }
+        if (p.repeatOn) {
+            const int mode = (int)(p.get(kMode) + 0.5f);
+            if (mode != kRepeat && mode != kRetrigger) p.repeatOn = false;
+        }
+    }
+
     // ---- events --------------------------------------------------------------------------
     int h = ringHead_.load(std::memory_order_relaxed);
     const int t = ringTail_.load(std::memory_order_acquire);
+    const int64_t nowNs = h != t ? clock_() : 0;
     while (h != t) {
         Event e = ring_[h];
         h = (h + 1) % kEventCap;
         ringHead_.store(h, std::memory_order_release);
+        // Hits and performance commands that waited too long (no stream, reconnecting, other source)
+        // are dropped. Releases and Stop always apply: they can only silence.
+        if ((e.kind == 0 || e.kind == 3) && nowNs - e.ns > kMaxEventAgeNs) {
+            stale_.fetch_add(1, std::memory_order_relaxed);
+            continue;
+        }
         e.at = -1.0;  // live event
         handleEvent(e, 0);
     }
@@ -935,6 +1001,7 @@ void DrumEngine::processBlock(float* outL, float* outR, int n) {
         seqStep_ = -1;
         curStepPub_.store(-1, std::memory_order_relaxed);
         for (int i = 0; i < kSched; ++i) if (schedUsed_[i] && sched_[i].kind == 4) { schedUsed_[i] = false; --schedCount_; }
+        cancelOrigin(kSequencer);  // echoes / rolls / humanised hits spawned by the pattern
     }
     if (seqPlaying_) {
         const int steps = std::max(1, std::min(kMaxSteps, (int)globals_[kSteps].load(std::memory_order_relaxed)));
@@ -948,6 +1015,7 @@ void DrumEngine::processBlock(float* outL, float* outR, int n) {
                     seqPlaying_ = false;
                     globals_[kPlaying].store(0.0f, std::memory_order_relaxed);
                     curStepPub_.store(-1, std::memory_order_relaxed);
+                    cancelOrigin(kSequencer);
                     break;
                 }
             }
@@ -965,16 +1033,8 @@ void DrumEngine::processBlock(float* outL, float* outR, int n) {
             pos += stepLen_;
         }
         if (seqPlaying_) seqPhase_ = stepLen_ - (pos - (double)n);
-    } else {
-        // free-running 1/16 clock for Random Percussion while the sequencer is stopped
-        const float dens = globals_[kRandomPerc].load(std::memory_order_relaxed);
-        double pos = stepLen_ - freePhase_;
-        while (pos < (double)n) {
-            if (dens > 0.0f && rand01() < dens * 0.45f) randomPerc(std::max(0, (int)pos), 0.35f + 0.5f * rand01());
-            pos += stepLen_;
-        }
-        freePhase_ = stepLen_ - (pos - (double)n);
     }
+    // Random Percussion only runs inside a playing sequence (fireStep): never on its own clock.
     // scheduled events (rolls, fills, note FX, swung steps, humanised hits)
     for (int pass = 0; pass < 4 && schedCount_ > 0; ++pass) {
         bool any = false;
@@ -996,11 +1056,12 @@ void DrumEngine::processBlock(float* outL, float* outR, int n) {
         if (!p.repeatOn) continue;
         const double div = std::max(32.0, beatsToSamples(kRateBeats[(int)(p.get(kRepeatDiv) + 0.5f) & 7]));
         while (p.repeatNext < (double)n) {
-            startHit(i, p.repeatVel, std::max(0, (int)p.repeatNext), -1, true);
+            startHit(i, p.repeatVel, std::max(0, (int)p.repeatNext), -1, true, kLive);
             p.repeatNext += div;
         }
         p.repeatNext -= (double)n;
     }
+    for (auto& p : pads_) if (p->repeatPub.load(std::memory_order_relaxed) != p->repeatOn) p->repeatPub.store(p->repeatOn, std::memory_order_relaxed);
     for (int i = 0; i < kSched; ++i) if (schedUsed_[i]) sched_[i].at -= (double)n;
 
     // ---- render --------------------------------------------------------------------------

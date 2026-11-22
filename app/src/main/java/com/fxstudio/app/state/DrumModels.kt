@@ -118,6 +118,8 @@ data class SequencerSettings(
 /** Everything the Drums section persists (separate file: the rack state and presets are untouched). */
 @Serializable
 data class DrumState(
+    /** 2: values possibly changed by the slider/scroll bug of 1.0 (random percussion, humanize) were reset. */
+    val version: Int = 1,
     val kits: List<DrumKit> = emptyList(),
     val kitId: String = "",
     /** The kit being played and edited; "Salvar" copies it into [kits]. */
@@ -148,6 +150,8 @@ interface DrumBridge {
     fun trigger(pad: Int, velocity: Float) {}
     fun release(pad: Int) {}
     fun stopAll() {}
+    /** Stops every Repeat/Retrigger and pending scheduled pad hit (pad layout changed / finger lost). */
+    fun resetPadStates() {}
     fun perform(action: Int, velocity: Float) {}
     fun setSlot(target: Int, slot: Int, effect: Int): Boolean = true
     fun setSlotEnabled(target: Int, slot: Int, on: Boolean) {}
@@ -170,19 +174,25 @@ data class DrumPoll(
     val dropped: Int = 0,
     val levels: FloatArray = FloatArray(0),
     val triggers: IntArray = IntArray(0),
+    /** Pads whose Repeat/Retrigger is currently running in the engine. */
+    val repeating: BooleanArray = BooleanArray(0),
+    /** Live taps the engine discarded because they arrived too late (no stream / reconnecting). */
+    val stale: Int = 0,
 ) {
     companion object {
         fun from(buf: FloatArray, pads: Int): DrumPoll {
             if (buf.size < 5) return DrumPoll()
             val lv = FloatArray(pads) { buf.getOrElse(5 + it) { 0f } }
             val tr = IntArray(pads) { buf.getOrElse(5 + pads + it) { 0f }.toInt() }
-            return DrumPoll(buf[0].toInt(), buf[1] > 0.5f, buf[2].toInt(), buf[3].toInt(), buf[4].toInt(), lv, tr)
+            val rp = BooleanArray(pads) { buf.getOrElse(5 + 2 * pads + it) { 0f } > 0.5f }
+            return DrumPoll(buf[0].toInt(), buf[1] > 0.5f, buf[2].toInt(), buf[3].toInt(), buf[4].toInt(), lv, tr, rp,
+                buf.getOrElse(5 + 3 * pads) { 0f }.toInt())
         }
     }
 
     override fun equals(other: Any?): Boolean = other is DrumPoll && step == other.step && playing == other.playing &&
-        patternVersion == other.patternVersion && voices == other.voices && dropped == other.dropped &&
-        levels.contentEquals(other.levels) && triggers.contentEquals(other.triggers)
+        patternVersion == other.patternVersion && voices == other.voices && dropped == other.dropped && stale == other.stale &&
+        levels.contentEquals(other.levels) && triggers.contentEquals(other.triggers) && repeating.contentEquals(other.repeating)
 
     override fun hashCode(): Int = step * 31 + voices + triggers.contentHashCode()
 }

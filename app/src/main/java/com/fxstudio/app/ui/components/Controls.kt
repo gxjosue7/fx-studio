@@ -11,6 +11,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -35,6 +36,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -127,6 +129,7 @@ fun FxSlider(
             Modifier
                 .fillMaxWidth()
                 .height(26.dp)
+                .testTag("fxslider")
                 .pointerInput(Unit) {
                     detectTapGestures(
                         onTap = { o -> change((o.x / size.width).coerceIn(0f, 1f)) },
@@ -134,7 +137,9 @@ fun FxSlider(
                     )
                 }
                 .pointerInput(Unit) {
-                    detectDragGestures { c, _ -> c.consume(); change((c.position.x / size.width).coerceIn(0f, 1f)) }
+                    // Horizontal drags only: a vertical gesture that starts on the slider belongs to the
+                    // scrolling screen (it used to change the value while the user was just scrolling).
+                    detectHorizontalDragGestures { c, _ -> c.consume(); change((c.position.x / size.width).coerceIn(0f, 1f)) }
                 },
             contentAlignment = Alignment.CenterStart,
         ) {

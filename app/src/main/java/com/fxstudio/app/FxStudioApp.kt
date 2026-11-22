@@ -87,6 +87,7 @@ object NativeDrumBridge : DrumBridge {
     override fun trigger(pad: Int, velocity: Float) = ok { NativeEngine.nativeDrumTrigger(pad, velocity) }
     override fun release(pad: Int) = ok { NativeEngine.nativeDrumRelease(pad) }
     override fun stopAll() = ok { NativeEngine.nativeDrumStopAll() }
+    override fun resetPadStates() = ok { NativeEngine.nativeDrumResetPadStates() }
     override fun perform(action: Int, velocity: Float) = ok { NativeEngine.nativeDrumPerform(action, velocity) }
     override fun setSlot(target: Int, slot: Int, effect: Int): Boolean = !NativeEngine.loaded || NativeEngine.nativeDrumSetSlot(target, slot, effect)
     override fun setSlotEnabled(target: Int, slot: Int, on: Boolean) = ok { NativeEngine.nativeDrumSetSlotEnabled(target, slot, on) }
@@ -102,7 +103,13 @@ object NativeDrumBridge : DrumBridge {
 }
 
 /** Manual dependency graph (small app: no DI framework needed). */
-class AppGraph(app: Application, catalogOverride: Catalog? = null, padsOverride: PadCatalog? = null, drumsOverride: DrumCatalog? = null) {
+class AppGraph(
+    app: Application,
+    catalogOverride: Catalog? = null,
+    padsOverride: PadCatalog? = null,
+    drumsOverride: DrumCatalog? = null,
+    drumBridgeOverride: DrumBridge? = null,
+) {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     val nativeOk = NativeEngine.load()
     val catalog: Catalog = catalogOverride ?: if (nativeOk) Catalog.parse(NativeEngine.nativeCatalog()) else Catalog(1, emptyList())
@@ -116,7 +123,7 @@ class AppGraph(app: Application, catalogOverride: Catalog? = null, padsOverride:
     val lab = LabEngine(app, controller, direct, routes, playback)
     val drumCatalog: DrumCatalog = drumsOverride ?: if (nativeOk) DrumCatalog.parse(NativeEngine.nativeDrumCatalog()) else DrumCatalog.EMPTY
     private val drumStore = DrumStore(File(app.filesDir, "drums.json"), scope)
-    val drums = DrumController(drumCatalog, catalog, NativeDrumBridge, drumStore.load(), drumStore::save,
+    val drums = DrumController(drumCatalog, catalog, drumBridgeOverride ?: NativeDrumBridge, drumStore.load(), drumStore::save,
         FileSampleStore(File(app.filesDir, "samples")))
     private val _drumPoll = MutableStateFlow(DrumPoll())
     /** Native drum engine snapshot (current step, pad levels, trigger counters). */
@@ -144,7 +151,7 @@ class AppGraph(app: Application, catalogOverride: Catalog? = null, padsOverride:
         if (nativeOk && drumCatalog.limits.sampleSlots > 0) scope.launch(Dispatchers.IO) { drums.loadStoredSamples() }
         scope.launch(Dispatchers.Default) {
             val maxPads = drumCatalog.limits.maxPads
-            val drumBuf = FloatArray(5 + 2 * maxPads)
+            val drumBuf = FloatArray(6 + 3 * maxPads)
             val buf = FloatArray(EngineStatus.SIZE)
             val slots = IntArray(catalog.effects.size)
             val pads = IntArray(padCount)

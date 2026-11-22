@@ -64,6 +64,11 @@ class DrumController(
         var patterns = s0.patterns.ifEmpty { DrumFactory.patterns }
         for (f in DrumFactory.patterns) if (patterns.none { it.id == f.id }) patterns = patterns + f
         var s = s0.copy(kits = kits, kitId = kitId, working = working, patterns = patterns)
+        if (s0.version < 2) {
+            // 1.0 sliders also reacted to vertical scrolling: Random Percussion / Humanize may have been
+            // switched on by accident while scrolling the Drum Machine. Start them from zero once.
+            s = s.copy(version = 2, seq = s.seq.copy(randomPerc = 0f, humanize = 0f))
+        }
         if (s0.patternId == null && s0.pattern.tracks.isEmpty()) {
             val first = patterns.first()
             s = s.copy(patternId = first.id, pattern = DrumFactory.resolvePattern(first, working, catalog).copy(id = "work"),
@@ -73,12 +78,19 @@ class DrumController(
     }
 
     private fun edit(f: (DrumState) -> DrumState) {
-        val n = f(_state.value)
-        if (n == _state.value) return
+        val old = _state.value
+        val n = f(old)
+        if (n == old) return
         _state.value = n
+        // Native pads are indexed by position: when the layout changes (other kit, reorder, delete,
+        // duplicate) any running Repeat/Retrigger or scheduled roll would land on another instrument.
+        if (layoutChanged(old, n)) bridge.resetPadStates()
         sync()
         persist(n)
     }
+
+    private fun layoutChanged(a: DrumState, b: DrumState): Boolean =
+        a.kitId != b.kitId || a.working?.pads?.map { it.id } != b.working?.pads?.map { it.id }
 
     private fun editKit(f: (DrumKit) -> DrumKit) = edit { it.copy(working = f(it.working ?: kit)) }
 

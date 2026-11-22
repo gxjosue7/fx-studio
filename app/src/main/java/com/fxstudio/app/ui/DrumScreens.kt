@@ -10,6 +10,8 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.runtime.key
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -72,6 +74,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -130,10 +133,20 @@ internal fun SectionTabs(section: IndSection, onSection: (IndSection) -> Unit) {
     }
 }
 
-/** Starts the Independent Mode engine if needed (pads and the sequencer queue until it runs). */
-internal fun ensurePadsEngine(actions: UiActions) {
+private var lastPadsStartRequest = 0L
+
+/**
+ * Starts the Independent Mode engine if needed. Rapid taps while the service is still starting must
+ * not restart the stream again and again, so requests are de-duplicated for 1.5 s. Taps made before
+ * the stream runs are discarded by the engine after 250 ms (they never fire late).
+ */
+internal fun ensurePadsEngine(actions: UiActions, force: Boolean = false) {
     val r = AudioRuntime.state.value
-    if (!r.running || r.source != SourceKind.PADS) actions.startSource(SourceKind.PADS)
+    if (r.running && r.source == SourceKind.PADS) return
+    val now = android.os.SystemClock.elapsedRealtime()
+    if (!force && now - lastPadsStartRequest < 1500) return
+    lastPadsStartRequest = now
+    actions.startSource(SourceKind.PADS)
 }
 
 @Composable
@@ -148,78 +161,163 @@ private fun DrumTop(graph: AppGraph, actions: UiActions, section: IndSection, on
 }
 
 // ================================================================================== DRUM PADS
+private const val PADS_PER_PAGE = 16
+
+/**
+ * Drum Pads: the pad grid is FIXED (4 x 4 per page, never scrolls). Pads fire on touch-down for
+ * minimum latency, so they must never sit inside a scrolling container: a finger that only wanted
+ * to scroll would play every pad it landed on.
+ */
 @Composable
 fun DrumPadsScreen(graph: AppGraph, actions: UiActions, onSection: (IndSection) -> Unit) {
     val d = graph.drums
     val st by d.state.collectAsState()
     val poll by graph.drumPoll.collectAsState()
     var filter by rememberSaveable { mutableIntStateOf(-1) }
+    var page by rememberSaveable { mutableIntStateOf(0) }
     var openPad by rememberSaveable { mutableStateOf<Int?>(null) }
     var picker by remember { mutableStateOf(false) }
     val haptics = LocalHaptics.current
     val kit = st.working ?: return
     val groups = d.catalog.groups
     val visible = kit.pads.withIndex().filter { (_, p) -> filter == -1 || (filter == 99 && p.sound.startsWith(DrumController.SAMPLE_PREFIX)) || d.groupOf(p) == filter }
+    val showAdd = filter == -1 && kit.pads.size < d.catalog.limits.maxPads
+    val tiles = visible.size + if (showAdd) 1 else 0
+    val pages = maxOf(1, (tiles + PADS_PER_PAGE - 1) / PADS_PER_PAGE)
+    val pg = page.coerceIn(0, pages - 1)
 
-    Column {
-        LazyVerticalGrid(
-            columns = GridCells.Fixed(4), modifier = Modifier.weight(1f), contentPadding = PaddingValues(12.dp),
-            horizontalArrangement = Arrangement.spacedBy(7.dp), verticalArrangement = Arrangement.spacedBy(7.dp),
-        ) {
-            item(span = { GridItemSpan(maxLineSpan) }) { DrumTop(graph, actions, IndSection.DRUMS, onSection) }
-            item(span = { GridItemSpan(maxLineSpan) }) { KitBar(graph, kit, onSection) }
-            item(span = { GridItemSpan(maxLineSpan) }) {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf(
-                        listOf("SNARE ROLL" to DrumCatalog.PERF_SNARE_ROLL, "KICK ROLL" to DrumCatalog.PERF_KICK_ROLL),
-                        listOf("HI-HAT ROLL" to DrumCatalog.PERF_HAT_ROLL, "DRUM FILL" to DrumCatalog.PERF_FILL),
-                    ).forEach { row ->
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            row.forEach { (label, a) ->
-                                GlowButton(label, false, Fx.Magenta, Modifier.weight(1f)) { ensurePadsEngine(actions); d.perform(a); haptics.tick() }
+    Column(Modifier.fillMaxSize()) {
+        Column(Modifier.padding(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 6.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+            SectionTabs(IndSection.DRUMS, onSection)
+            DrumEngineRow(graph, actions)
+            KitBar(graph, kit, onSection)
+            SequencerBanner(graph)
+            Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                listOf("ROLL CAIXA" to DrumCatalog.PERF_SNARE_ROLL, "ROLL BUMBO" to DrumCatalog.PERF_KICK_ROLL,
+                    "ROLL HI-HAT" to DrumCatalog.PERF_HAT_ROLL, "DRUM FILL" to DrumCatalog.PERF_FILL).forEach { (label, a) ->
+                    SmallAction(label, Fx.Magenta, Modifier.weight(1f)) { ensurePadsEngine(actions); d.perform(a); haptics.tick() }
+                }
+            }
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                val chips = listOf(-1 to "Todos (${kit.pads.size})") + groups.map { g -> g.index to g.name } +
+                    if (st.samples.isNotEmpty()) listOf(99 to "Samples") else emptyList()
+                items(chips) { (g, label) ->
+                    val col = if (g in 0..6) drumGroupColor(g) else Fx.Electric
+                    FilterChip(selected = filter == g, onClick = { filter = g; page = 0; haptics.tick() }, label = { Text(label) },
+                        colors = FilterChipDefaults.filterChipColors(selectedContainerColor = col.copy(alpha = 0.22f), selectedLabelColor = Color.White,
+                            containerColor = Fx.Panel, labelColor = Fx.TextDim),
+                        border = FilterChipDefaults.filterChipBorder(true, filter == g, borderColor = Fx.Line, selectedBorderColor = col))
+                }
+            }
+        }
+        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp)) {
+            val gap = 7.dp
+            val pagerH = if (pages > 1) 40.dp else 0.dp
+            val cell = minOf((maxWidth - gap * 3) / 4, (maxHeight - gap * 3 - pagerH) / 4).coerceAtLeast(40.dp)
+            Column(verticalArrangement = Arrangement.spacedBy(gap)) {
+                for (r in 0 until 4) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
+                        for (c in 0 until 4) {
+                            val t = pg * PADS_PER_PAGE + r * 4 + c
+                            when {
+                                t < visible.size -> {
+                                    val iv = visible[t]
+                                    key(iv.value.id) {
+                                        DrumPadButton(graph, actions, iv.index, iv.value, poll.levels.getOrElse(iv.index) { 0f },
+                                            poll.triggers.getOrElse(iv.index) { 0 }, poll.repeating.getOrElse(iv.index) { false }, st.touchVelocity,
+                                            Modifier.size(cell)) { openPad = iv.index }
+                                    }
+                                }
+                                t == visible.size && showAdd -> Box(
+                                    Modifier.size(cell).clip(RoundedCornerShape(14.dp)).border(1.dp, Fx.Line, RoundedCornerShape(14.dp))
+                                        .clickable { picker = true },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                        Icon(Icons.Rounded.Add, null, tint = Fx.TextDim)
+                                        Text("PAD", color = Fx.TextDim, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                                else -> Spacer(Modifier.size(cell))
                             }
                         }
                     }
                 }
-            }
-            item(span = { GridItemSpan(maxLineSpan) }) {
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    val chips = listOf(-1 to "Todos (${kit.pads.size})") + groups.map { g -> g.index to g.name } +
-                        if (st.samples.isNotEmpty()) listOf(99 to "Samples") else emptyList()
-                    items(chips) { (g, label) ->
-                        val col = if (g in 0..6) drumGroupColor(g) else Fx.Electric
-                        FilterChip(selected = filter == g, onClick = { filter = g; haptics.tick() }, label = { Text(label) },
-                            colors = FilterChipDefaults.filterChipColors(selectedContainerColor = col.copy(alpha = 0.22f), selectedLabelColor = Color.White,
-                                containerColor = Fx.Panel, labelColor = Fx.TextDim),
-                            border = FilterChipDefaults.filterChipBorder(true, filter == g, borderColor = Fx.Line, selectedBorderColor = col))
+                if (pages > 1) {
+                    Row(Modifier.height(34.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("PÁGINA", color = Fx.TextFaint, fontSize = 10.sp)
+                        for (i in 0 until pages) SmallAction("${i + 1}", if (i == pg) Fx.Cyan else Fx.TextDim, Modifier.width(44.dp), selected = i == pg) { page = i }
                     }
                 }
-            }
-            itemsIndexed(visible, key = { _, iv -> iv.value.id }) { _, iv ->
-                DrumPadButton(graph, actions, iv.index, iv.value, poll.levels.getOrElse(iv.index) { 0f }, poll.triggers.getOrElse(iv.index) { 0 },
-                    st.touchVelocity) { openPad = iv.index }
-            }
-            if (kit.pads.size < d.catalog.limits.maxPads) {
-                item {
-                    Box(Modifier.aspectRatio(1f).clip(RoundedCornerShape(14.dp)).border(1.dp, Fx.Line, RoundedCornerShape(14.dp))
-                        .clickable { picker = true }, contentAlignment = Alignment.Center) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Icon(Icons.Rounded.Add, null, tint = Fx.TextDim)
-                            Text("PAD", color = Fx.TextDim, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                        }
-                    }
-                }
-            }
-            item(span = { GridItemSpan(maxLineSpan) }) {
-                Text("Toque no pad para disparar" + (if (st.touchVelocity) " (mais perto do topo = mais forte)" else "") +
-                    ". ⚙ abre volume, pan, pitch, decay, choke, envios, efeitos e comportamento do pad.",
-                    color = Fx.TextFaint, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 4.dp))
             }
         }
         DrumQuickBar(graph)
     }
     openPad?.let { i -> if (i in kit.pads.indices) DrumPadSheet(graph, actions, i) { openPad = null } else openPad = null }
     if (picker) SoundPickerDialog(graph, actions, null, onPick = { d.addPad(it) }) { picker = false }
+}
+
+/** Compact engine status for the Drums sections (the full header lives in FX PADS). */
+@Composable
+private fun DrumEngineRow(graph: AppGraph, actions: UiActions) {
+    val runtime by AudioRuntime.state.collectAsState()
+    val status by graph.status.collectAsState()
+    val route by graph.routes.route.collectAsState()
+    val haptics = LocalHaptics.current
+    val active = runtime.running && runtime.source == SourceKind.PADS
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Led(active, Fx.Green, size = 9.dp)
+        Spacer(Modifier.width(6.dp))
+        Column(Modifier.weight(1f)) {
+            Text(if (active) "MESA ATIVA" else "MESA DESLIGADA", color = if (active) Fx.Green else Fx.TextDim, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            Text(
+                when { status.failed -> "Áudio interrompido"; status.restarting -> "Reconectando…"; else -> route.label },
+                color = if (status.failed) Fx.Red else if (status.restarting) Fx.Amber else Fx.TextFaint, fontSize = 10.sp, maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        SmallAction(if (active) "DESLIGAR" else "ATIVAR", if (active) Fx.Red else Fx.Green, Modifier.width(96.dp)) {
+            haptics.strong()
+            if (active) actions.stopEngine() else ensurePadsEngine(actions, force = true)
+        }
+    }
+}
+
+/** Always visible while the Drum Machine plays or records: pads lighting up are the sequence, not ghosts. */
+@Composable
+private fun SequencerBanner(graph: AppGraph) {
+    val d = graph.drums
+    val playing by d.playing.collectAsState()
+    val rec by d.recording.collectAsState()
+    val st by d.state.collectAsState()
+    if (!playing && !rec) return
+    val col = if (rec) Fx.Red else Fx.Green
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(col.copy(alpha = 0.12f)).border(1.dp, col.copy(alpha = 0.6f), RoundedCornerShape(10.dp))
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Led(true, col, pulsing = true, size = 8.dp)
+        Spacer(Modifier.width(8.dp))
+        Text(
+            buildString {
+                append("DRUM MACHINE TOCANDO · ${st.seq.bpm.roundToInt()} BPM")
+                if (rec) append(" · GRAVANDO SEUS TOQUES")
+                if (st.seq.randomPerc > 0f) append(" · Random Perc ${(st.seq.randomPerc * 100).roundToInt()}%")
+            },
+            color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f), lineHeight = 13.sp,
+        )
+        SmallAction("STOP", Fx.Red, Modifier.width(64.dp)) { d.stop() }
+    }
+}
+
+@Composable
+private fun SmallAction(label: String, col: Color, modifier: Modifier = Modifier, selected: Boolean = false, onClick: () -> Unit) {
+    Box(
+        modifier.height(34.dp).clip(RoundedCornerShape(9.dp)).background(if (selected) col.copy(alpha = 0.25f) else Fx.Panel2)
+            .border(1.dp, if (selected) col else col.copy(alpha = 0.45f), RoundedCornerShape(9.dp)).clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) { Text(label, color = if (selected) Color.White else col, fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1) }
 }
 
 @Composable
@@ -243,7 +341,8 @@ private fun KitBar(graph: AppGraph, kit: DrumKit, onSection: (IndSection) -> Uni
 
 @Composable
 private fun DrumPadButton(
-    graph: AppGraph, actions: UiActions, index: Int, pad: DrumPadState, level: Float, trig: Int, touchVelocity: Boolean, onOpen: () -> Unit,
+    graph: AppGraph, actions: UiActions, index: Int, pad: DrumPadState, level: Float, trig: Int, repeating: Boolean, touchVelocity: Boolean,
+    modifier: Modifier, onOpen: () -> Unit,
 ) {
     val d = graph.drums
     val g = d.groupOf(pad)
@@ -263,28 +362,34 @@ private fun DrumPadButton(
     val tv by rememberUpdatedState(touchVelocity)
     val lit = maxOf(flash.value, if (pressed) 0.7f else 0f)
     Box(
-        Modifier
-            .aspectRatio(1f)
+        modifier
+            .testTag("drumpad")
             .clip(RoundedCornerShape(14.dp))
             .background(Brush.verticalGradient(listOf(col.copy(alpha = 0.16f + 0.5f * lit), Fx.Panel)))
-            .border(if (lit > 0.05f) 1.5.dp else 1.dp, if (lit > 0.05f) col else col.copy(alpha = 0.35f), RoundedCornerShape(14.dp))
+            .border(if (repeating) 2.dp else if (lit > 0.05f) 1.5.dp else 1.dp,
+                if (repeating) Fx.Magenta else if (lit > 0.05f) col else col.copy(alpha = 0.35f), RoundedCornerShape(14.dp))
             .pointerInput(index) {
                 detectTapGestures(onPress = { o ->
                     pressed = true
-                    val vel = if (tv) (1f - 0.6f * (o.y / size.height)).coerceIn(0.35f, 1f) else 1f
-                    ensurePadsEngine(actions)
-                    d.trigger(index, vel)
-                    haptics.tick()
-                    tryAwaitRelease()
-                    if (mode == DrumPadMode.GATE || mode == DrumPadMode.RETRIGGER) d.release(index)
-                    pressed = false
+                    try {
+                        val vel = if (tv) (1f - 0.6f * (o.y / size.height)).coerceIn(0.35f, 1f) else 1f
+                        ensurePadsEngine(actions)
+                        d.trigger(index, vel)
+                        haptics.tick()
+                        tryAwaitRelease()
+                    } finally {
+                        // Also runs when the gesture is cancelled or the pad leaves the screen while held:
+                        // a lost release would leave a Gate ringing or a Retrigger repeating forever.
+                        if (mode == DrumPadMode.GATE || mode == DrumPadMode.RETRIGGER) d.release(index)
+                        pressed = false
+                    }
                 })
             }
             .padding(7.dp),
     ) {
         Column(Modifier.fillMaxSize()) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Led(level > 0.03f || lit > 0.3f, col, size = 7.dp)
+                Led(repeating || level > 0.03f || lit > 0.3f, if (repeating) Fx.Magenta else col, pulsing = repeating, size = 7.dp)
                 Spacer(Modifier.width(4.dp))
                 val badge = when (pad.mode) { DrumPadMode.ONE_SHOT -> ""; DrumPadMode.GATE -> "GATE"; DrumPadMode.REPEAT -> "RPT"; DrumPadMode.RETRIGGER -> "RTG" }
                 val fx = pad.chain.count { it.enabled } + if (pad.noteFx != NoteFx.NONE) 1 else 0
@@ -295,8 +400,11 @@ private fun DrumPadButton(
             Spacer(Modifier.height(3.dp))
             Text(d.displayName(pad), color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 2,
                 overflow = TextOverflow.Ellipsis, lineHeight = 13.sp)
-            Text(if (pad.sound.startsWith(DrumController.SAMPLE_PREFIX)) "Sample" else d.catalog.groupName(g), color = col.copy(alpha = 0.9f),
-                fontSize = 8.sp, maxLines = 1)
+            Text(
+                if (repeating) (if (pad.mode == DrumPadMode.REPEAT) "REPEAT · toque p/ parar" else "REPETINDO")
+                else if (pad.sound.startsWith(DrumController.SAMPLE_PREFIX)) "Sample" else d.catalog.groupName(g),
+                color = if (repeating) Fx.Magenta else col.copy(alpha = 0.9f), fontSize = 8.sp, maxLines = 1, fontWeight = if (repeating) FontWeight.Bold else null,
+            )
             Spacer(Modifier.weight(1f))
             Box(Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(2.dp)).background(Fx.Line)) {
                 Box(Modifier.fillMaxWidth(level.coerceIn(0f, 1f)).fillMaxHeight().background(col))
@@ -434,7 +542,7 @@ private fun TransportPanel(graph: AppGraph, actions: UiActions) {
             FxSlider(q.humanize, { v -> d.setSeq { it.copy(humanize = v) } }, "Humanizar (tempo e velocidade)", "${(q.humanize * 100).roundToInt()}%",
                 Fx.Magenta, onReset = { d.setSeq { it.copy(humanize = 0f) } })
             Spacer(Modifier.height(6.dp))
-            FxSlider(q.randomPerc, { v -> d.setSeq { it.copy(randomPerc = v) } }, "Random Percussion", "${(q.randomPerc * 100).roundToInt()}%",
+            FxSlider(q.randomPerc, { v -> d.setSeq { it.copy(randomPerc = v) } }, "Random Percussion (só com PLAY)", "${(q.randomPerc * 100).roundToInt()}%",
                 drumGroupColor(DrumCatalog.G_PERC), onReset = { d.setSeq { it.copy(randomPerc = 0f) } })
             if (rec) Text("Gravando: toque nos Drum Pads; cada toque entra no passo mais próximo (${listOf("1/16", "1/8", "1/4")[q.quantize]}).",
                 color = Fx.Red, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 6.dp))

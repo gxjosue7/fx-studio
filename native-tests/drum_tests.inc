@@ -538,12 +538,15 @@ static void testNoteFxAndPhrases() {
     e.setGlobal(E::kPlaying, 0);
     e.stopAll();
     render(e, 4800);
-    // random percussion generates hits on percussion pads only
+    // random percussion (inside a playing sequence) generates hits on percussion pads only
     e.setPadSound(6, findDrum("conga"));
     e.setPadSound(7, findDrum("shaker"));
+    e.clearPattern();
     e.setGlobal(E::kRandomPerc, 1.0f);
     const uint32_t p6 = e.triggerCount(6) + e.triggerCount(7), k0 = e.triggerCount(0);
+    e.setGlobal(E::kPlaying, 1);
     render(e, 48000 * 4);
+    e.setGlobal(E::kPlaying, 0);
     e.setGlobal(E::kRandomPerc, 0.0f);
     CHECK(e.triggerCount(6) + e.triggerCount(7) - p6 >= 5, "random percussion triggers percussion pads");
     CHECK(e.triggerCount(0) == k0, "random percussion leaves non-percussion pads alone");
@@ -976,4 +979,175 @@ static void testCatalogJson(const char* path) {
     }
 }
 
+}  // namespace drumtest
+
+// ---------------------------------------------------------------------------------------------
+// Involuntary triggers: a pad may only sound after a user hit, an explicitly started sequence or
+// another intentional command. Each block below targets one mechanism that could fire pads.
+namespace drumtest {
+static uint32_t totalTriggers(DrumEngine& e) {
+    uint32_t t = 0;
+    for (int p = 0; p < E::kMaxPads; ++p) t += e.triggerCount(p);
+    return t;
+}
+static int64_t gFakeNow = 0;
+static int64_t fakeClock() { return gFakeNow; }
+
+static void testNoInvoluntaryTriggers() {
+    const float sr = 48000.0f;
+    // 1. idle engine with all 45 instruments loaded: one minute without commands = silence
+    {
+        DrumEngine e;
+        freshEngine(e, sr);
+        for (int i = 0; i < 45; ++i) e.setPadSound(i, i);
+        Stereo s = render(e, (int)(60.0f * sr));
+        CHECK(totalTriggers(e) == 0 && peakOf(s) == 0.0f, "idle: no trigger in 60 s (%u hits, peak %.3f)", totalTriggers(e), peakOf(s));
+        // parameter edits, effect slots, globals and pattern edits never fire a pad
+        for (int i = 0; i < 45; ++i) {
+            for (int k = 0; k < E::kPadParamCount; ++k) e.setPadParam(i, k, (float)((i + k) % 3));
+            e.setSlotEffect(i, 0, i % chainEffectCount());
+            e.setSlotEnabled(i, 0, true);
+        }
+        for (int t = 0; t < 45; ++t) for (int st = 0; st < 32; ++st) e.setStep(t, st, (t + st) % 2 ? 100 : 0);
+        e.setGlobal(E::kBpm, 133);
+        e.setGlobal(E::kRandomPerc, 0.0f);
+        Stereo s2 = render(e, (int)(10.0f * sr));
+        CHECK(totalTriggers(e) == 0 && peakOf(s2) < 1e-6f, "edits without play: no trigger (%u hits, peak %.4f)", totalTriggers(e), peakOf(s2));
+    }
+    // 2. Random Percussion is a sequencer feature: with the sequencer stopped it must not fire
+    {
+        DrumEngine e;
+        freshEngine(e, sr);
+        for (int i = 0; i < 45; ++i) e.setPadSound(i, i);
+        e.setGlobal(E::kRandomPerc, 1.0f);
+        render(e, (int)(8.0f * sr));
+        CHECK(totalTriggers(e) == 0, "random percussion with the sequencer stopped: %u hits (want 0)", totalTriggers(e));
+        e.setGlobal(E::kPlaying, 1);
+        render(e, (int)(4.0f * sr));
+        CHECK(totalTriggers(e) > 0, "random percussion plays while the sequencer runs");
+        e.setGlobal(E::kPlaying, 0);
+        render(e, 4800);
+        const uint32_t t0 = totalTriggers(e);
+        render(e, (int)(4.0f * sr));
+        CHECK(totalTriggers(e) == t0, "random percussion stops with the sequencer (%u extra hits)", totalTriggers(e) - t0);
+    }
+    // 3. a Repeat pad must not keep firing after its sound changes (kit switch / reorder)
+    {
+        DrumEngine e;
+        freshEngine(e, sr);
+        e.setPadSound(5, findDrum("hat_closed"));
+        e.setPadParam(5, E::kMode, E::kRepeat);
+        e.trigger(5, 1.0f);
+        render(e, 24000);
+        e.setPadSound(5, findDrum("kick_deep"));  // kit switched: pad 5 is now another instrument
+        e.setPadParam(5, E::kMode, E::kOneShot);
+        render(e, 4800);
+        const uint32_t t0 = e.triggerCount(5);
+        render(e, (int)(3.0f * sr));
+        CHECK(e.triggerCount(5) == t0, "repeat cleared on sound change: %u extra hits (want 0)", e.triggerCount(5) - t0);
+    }
+    // 4. leaving Repeat/Retrigger mode stops the repetition
+    {
+        DrumEngine e;
+        freshEngine(e, sr);
+        e.setPadSound(2, findDrum("rimshot"));
+        e.setPadParam(2, E::kMode, E::kRepeat);
+        e.trigger(2, 1.0f);
+        render(e, 24000);
+        e.setPadParam(2, E::kMode, E::kOneShot);
+        render(e, 4800);
+        const uint32_t t0 = e.triggerCount(2);
+        render(e, (int)(3.0f * sr));
+        CHECK(e.triggerCount(2) == t0, "repeat cleared on mode change: %u extra hits (want 0)", e.triggerCount(2) - t0);
+        e.setPadParam(2, E::kMode, E::kRetrigger);
+        e.trigger(2, 1.0f);
+        render(e, 24000);
+        e.resetPadStates();  // what Kotlin sends on kit load / pad reorder / lost finger release
+        render(e, 4800);
+        const uint32_t t1 = e.triggerCount(2);
+        render(e, (int)(2.0f * sr));
+        CHECK(e.triggerCount(2) == t1, "resetPadStates stops a held retrigger (%u extra hits)", e.triggerCount(2) - t1);
+    }
+    // 5. taps queued while the stream is stopped or reconnecting must not fire later in a burst
+    {
+        DrumEngine e;
+        freshEngine(e, sr);
+        e.setClockForTest(&fakeClock);
+        gFakeNow = 1'000'000'000;
+        e.setPadSound(0, findDrum("snare_acoustic"));
+        for (int k = 0; k < 20; ++k) e.trigger(0, 1.0f);   // engine not rendering (stopped / BT reconnect)
+        gFakeNow += 3'000'000'000LL;                       // the stream comes back 3 s later
+        render(e, 9600);
+        CHECK(e.triggerCount(0) == 0, "stale taps discarded: %u hits fired after 3 s (want 0)", e.triggerCount(0));
+        CHECK(e.staleEvents() >= 20, "stale taps counted (%u)", e.staleEvents());
+        e.trigger(0, 1.0f);                                 // a fresh tap still plays
+        gFakeNow += 5'000'000;
+        render(e, 4800);
+        CHECK(e.triggerCount(0) == 1, "fresh tap plays (%u)", e.triggerCount(0));
+        // events left in the queue across a stream re-prepare are dropped too
+        e.trigger(0, 1.0f);
+        e.prepare(sr);
+        render(e, 4800);
+        CHECK(e.triggerCount(0) == 1, "queue flushed on prepare (%u)", e.triggerCount(0));
+        e.setClockForTest(nullptr);
+    }
+    // 6. stopping the sequencer also cancels the hits it had scheduled (note FX / humanize)
+    {
+        DrumEngine e;
+        freshEngine(e, sr);
+        e.setPadSound(0, findDrum("rimshot"));
+        e.setPadParam(0, E::kNoteFx, E::kFxEcho);
+        e.setPadParam(0, E::kNoteAmount, 1.0f);
+        e.setPadParam(0, E::kNoteRate, 1);  // 1/8 echoes, 8 repeats ~ 2 s
+        e.setStep(0, 0, 127);
+        e.setGlobal(E::kPlaying, 1);
+        render(e, 2400);
+        e.setGlobal(E::kPlaying, 0);
+        render(e, 480);
+        const uint32_t t0 = e.triggerCount(0);
+        render(e, (int)(3.0f * sr));
+        CHECK(e.triggerCount(0) == t0, "sequencer stop cancels its scheduled echoes (%u extra hits)", e.triggerCount(0) - t0);
+    }
+    // 7. a live roll on a pad is cancelled when that pad gets another sound
+    {
+        DrumEngine e;
+        freshEngine(e, sr);
+        e.setPadSound(1, findDrum("snare_acoustic"));
+        e.setPadParam(1, E::kNoteFx, E::kFxRoll);
+        e.setPadParam(1, E::kNoteAmount, 1.0f);
+        e.setPadParam(1, E::kNoteRate, 3);
+        e.trigger(1, 1.0f);
+        render(e, 2400);
+        e.setPadSound(1, findDrum("crash"));
+        render(e, 480);
+        const uint32_t t0 = e.triggerCount(1);
+        render(e, (int)(3.0f * sr));
+        CHECK(e.triggerCount(1) == t0, "pending roll cancelled on sound change (%u extra hits)", e.triggerCount(1) - t0);
+    }
+    // 8. every instrument, every mode: exactly one hit per tap, nothing afterwards
+    {
+        DrumEngine e;
+        freshEngine(e, sr);
+        int bad = 0;
+        for (int i = 0; i < 45; ++i) {
+            for (int mode : {E::kOneShot, E::kGate}) {
+                e.setPadSound(0, i);
+                e.setPadParam(0, E::kMode, (float)mode);
+                const uint32_t t0 = e.triggerCount(0);
+                e.trigger(0, 1.0f);
+                render(e, 2400);
+                e.release(0);
+                render(e, (int)(3.5f * sr));
+                const uint32_t n = e.triggerCount(0) - t0;
+                const uint32_t t1 = e.triggerCount(0);
+                render(e, (int)(2.0f * sr));
+                const bool phrase = drumRegistry()[(size_t)i].phrase != DrumPhrase::None;  // fills/rolls: several hits by design
+                if ((phrase ? n < 2 : n != 1) || e.triggerCount(0) != t1) { ++bad; std::printf("    %s mode %d: %u hits, %u later\n", drumRegistry()[(size_t)i].id, mode, n, e.triggerCount(0) - t1); }
+                e.stopAll();
+                render(e, 4800);
+            }
+        }
+        CHECK(bad == 0, "45 instruments x 2 modes: one hit per tap (one phrase for fills/rolls), nothing later (%d bad)", bad);
+    }
+}
 }  // namespace drumtest

@@ -98,7 +98,14 @@ class UiScreenshotTest {
         g.drums.updatePad(0) { it.copy(noteFx = com.fxstudio.app.state.NoteFx.ROLL) }
     }
 
-    @Config(qualifiers = "w393dp-h1500dp-xxhdpi")
+    @Test fun drumPadsAllInstrumentsPlaying() {
+        val g = graph()
+        g.drums.selectKit("all")
+        g.drums.play()
+        compose.setContent { FxTheme { Box(Modifier.background(Fx.Bg)) { com.fxstudio.app.ui.IndependentScreen(g, actions, com.fxstudio.app.ui.IndSection.DRUMS) } } }
+        shot("08b-drum-pads-45-tocando")
+    }
+
     @Test fun drumPads() {
         val g = drumGraph()
         compose.setContent { FxTheme { Box(Modifier.background(Fx.Bg)) { com.fxstudio.app.ui.IndependentScreen(g, actions, com.fxstudio.app.ui.IndSection.DRUMS) } } }

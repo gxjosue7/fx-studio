@@ -978,7 +978,8 @@ int main(int argc, char** argv) {
                        {"drums: slots, sends, stop", drumtest::testSlotsSendsStop},
                        {"drums: user samples", drumtest::testSamples},
                        {"drums: concurrency", drumtest::testConcurrency},
-                       {"drums: cpu", drumtest::testCpu}};
+                       {"drums: cpu", drumtest::testCpu},
+                       {"drums: no involuntary triggers", drumtest::testNoInvoluntaryTriggers}};
     std::printf("[drums: catalog json]\n");
     drumtest::testCatalogJson(drumDump);
     for (const auto& t : tests) {

@@ -102,6 +102,16 @@ public:
     float padLevel(int pad) const;
     int activeVoices() const { return activeVoicesPub_.load(std::memory_order_relaxed); }
     uint32_t droppedEvents() const { return dropped_.load(std::memory_order_relaxed); }
+    // Live events older than this when the audio thread reads them (stream stopped, reconnecting,
+    // engine in another source) are discarded: a tap must never sound seconds later.
+    static constexpr int64_t kMaxEventAgeNs = 250'000'000;
+    uint32_t staleEvents() const { return stale_.load(std::memory_order_relaxed); }
+    bool repeatActive(int pad) const;
+    // Stops every Repeat/Retrigger and cancels scheduled pad hits (rolls, fills, echoes). Sent by
+    // Kotlin when the pad layout changes (kit load, reorder, delete) and when a finger is lost.
+    void resetPadStates() { resetEpoch_.fetch_add(1, std::memory_order_acq_rel); }
+    // Host tests only: replaces the steady clock used to time-stamp live events (nullptr = real clock).
+    void setClockForTest(int64_t (*clock)()) { clock_ = clock ? clock : &steadyNowNs; }
     void collect();  // frees objects retired by the audio thread (control thread)
 
     // Global FX bypass (Independent Mode "BYPASS FX"): every drum effect slot plays dry.
@@ -117,13 +127,17 @@ private:
     };
     struct Slot;
     struct Pad;
+    // Who caused an event: cancelling rules depend on it (sequencer stop, kit change).
+    enum Origin : int { kLive = 0, kSequencer = 1, kPerform = 2 };
     struct Event {
         int kind = 0;  // 0 hit, 1 release, 2 stop, 3 perform, 4 step fire
         int pad = 0;
         float vel = 1.0f;
         int recipe = -1;  // sub-hit recipe override (phrases)
         bool fromFx = false;
-        double at = 0.0;  // samples from block start (scheduler)
+        int origin = kLive;
+        double at = 0.0;   // samples from block start (scheduler)
+        int64_t ns = 0;    // live events: steady-clock time of the user action
     };
     struct Retired { int kind; void* p; };
 
@@ -134,11 +148,13 @@ private:
     void processBlock(float* l, float* r, int n);
     void installPending();
     void handleEvent(const Event& e, int offset);
-    void startHit(int pad, float vel, int offset, int recipe, bool fromFx);
+    void startHit(int pad, float vel, int offset, int recipe, bool fromFx, int origin);
     void schedule(const Event& e);
-    void schedulePhrase(int pad, int phrase, float vel, double at);
-    void scheduleRoll(int pad, float vel, double at, float stepBeats, int hits, float v0, float v1);
-    void scheduleNoteFx(int pad, float vel, double at);
+    void schedulePhrase(int pad, int phrase, float vel, double at, int origin);
+    void scheduleRoll(int pad, float vel, double at, float stepBeats, int hits, float v0, float v1, int origin);
+    void scheduleNoteFx(int pad, float vel, double at, int origin);
+    void cancelOrigin(int origin);
+    void cancelAllHits();
     void cancelPad(int pad);
     void fireStep(int step, int offset);
     void runSlot(Slot& s, float* l, float* r, int n, bool& tail);
@@ -172,6 +188,11 @@ private:
     std::atomic<int> retHead_{0}, retTail_{0};
     std::atomic<uint32_t> dropped_{0};
     std::atomic<bool> bypass_{false};
+    std::atomic<uint32_t> stale_{0};
+    std::atomic<uint32_t> resetEpoch_{0};
+    uint32_t seenReset_ = 0;
+    static int64_t steadyNowNs();
+    int64_t (*clock_)() = &steadyNowNs;
 
     // scheduler (audio thread only)
     static constexpr int kSched = 512;

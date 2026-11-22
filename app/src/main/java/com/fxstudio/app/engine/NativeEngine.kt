@@ -77,6 +77,7 @@ object NativeEngine {
     external fun nativeDrumTrigger(pad: Int, velocity: Float)
     external fun nativeDrumRelease(pad: Int)
     external fun nativeDrumStopAll()
+    external fun nativeDrumResetPadStates()
     external fun nativeDrumPerform(action: Int, velocity: Float)
     external fun nativeDrumSetSlot(target: Int, slot: Int, effect: Int): Boolean
     external fun nativeDrumSetSlotEnabled(target: Int, slot: Int, on: Boolean)

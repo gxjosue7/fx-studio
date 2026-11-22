@@ -50,6 +50,7 @@ class FakeDrumBridge : DrumBridge {
     override fun trigger(pad: Int, velocity: Float) { calls += "trigger:$pad:$velocity" }
     override fun release(pad: Int) { calls += "release:$pad" }
     override fun stopAll() { calls += "stop" }
+    override fun resetPadStates() { calls += "reset" }
     override fun perform(action: Int, velocity: Float) { calls += "perform:$action" }
     override fun setSlot(target: Int, slot: Int, effect: Int): Boolean {
         calls += "slot:$target:$slot:$effect"; slots[target to slot] = effect; slotEnabled.remove(target to slot); return true
@@ -339,6 +340,48 @@ class DrumTests {
         b.patternData[0 * 32 + 3] = 110  // the audio thread recorded a hit on pad 0 / step 3
         c.onPoll(DrumPoll(patternVersion = 2))
         assertEquals(110, c.stepValue(c.pads[0].id, 3))
+    }
+
+    // ---------------------------------------------------------------- involuntary-trigger guards
+    @Test fun padLayoutChangesResetRepeatsButEditsDoNot() {
+        val b = FakeDrumBridge()
+        val c = controller(b)
+        fun resets() = b.calls.count { it == "reset" }
+        val r0 = resets()
+        c.updatePad(0) { it.copy(volumeDb = -2f, mode = DrumPadMode.REPEAT) }
+        c.setSlotEffect(SlotTarget.Pad(0), 0, "drum_comp")
+        c.setSeq { it.copy(bpm = 99f) }
+        c.cycleStep(c.pads[0].id, 3)
+        assertEquals("parameter / effect / sequencer edits keep running repeats", r0, resets())
+        c.selectKit("techno"); assertEquals(r0 + 1, resets())
+        c.movePad(0, 1); assertEquals(r0 + 2, resets())
+        c.duplicatePad(0); assertEquals(r0 + 3, resets())
+        c.deletePad(1); assertEquals(r0 + 4, resets())
+        c.addPad("clap"); assertEquals(r0 + 5, resets())
+        c.revertKit(); assertTrue(resets() >= r0 + 5)
+        assertFalse("no edit ever triggers a pad", b.calls.any { it.startsWith("trigger:") || it.startsWith("perform:") })
+    }
+
+    @Test fun accidentalRandomPercFromOldVersionIsCleared() {
+        val old = DrumState(version = 1, seq = com.fxstudio.app.state.SequencerSettings(randomPerc = 0.5f, humanize = 0.4f, bpm = 101f))
+        val c = controller(initial = old)
+        assertEquals(0f, c.state.value.seq.randomPerc)
+        assertEquals(0f, c.state.value.seq.humanize)
+        assertEquals(2, c.state.value.version)
+        c.setSeq { it.copy(randomPerc = 0.3f) }
+        val c2 = controller(initial = saved!!)
+        assertEquals("a deliberate value set in v2 is kept", 0.3f, c2.state.value.seq.randomPerc)
+    }
+
+    @Test fun pollParsesRepeatFlagsAndStaleCount() {
+        val pads = 64
+        val buf = FloatArray(6 + 3 * pads)
+        buf[5 + 2 * pads + 7] = 1f
+        buf[5 + 3 * pads] = 12f
+        val p = DrumPoll.from(buf, pads)
+        assertTrue(p.repeating[7])
+        assertFalse(p.repeating[6])
+        assertEquals(12, p.stale)
     }
 
     // ---------------------------------------------------------------- persistence
