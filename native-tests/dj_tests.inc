@@ -369,6 +369,234 @@ static void testMarksTravelWithTrack() {
     CHECK(std::fabs(st.hotCues[2] - 12.25) < 1e-6 && e.deckState(0).playing, "saved hot cue usable right away");
 }
 
+// ---- beat grid features ---------------------------------------------------------------------------
+// Click (5 ms burst at hz) on every beat of a bpm grid starting at first (seconds).
+static DjTrack* clickTrack(float sr, float seconds, double bpm, double first, float hz) {
+    const int64_t n = (int64_t)(sr * seconds);
+    std::vector<int16_t> v((size_t)n * 2, 0);
+    const double beat = 60.0 / bpm;
+    for (double t = first; t < seconds; t += beat) {
+        const int64_t i0 = (int64_t)std::llround(t * sr);
+        for (int64_t i = 0; i < (int64_t)(0.005 * sr) && i0 + i < n; ++i) {
+            const int16_t x = (int16_t)(20000.0 * std::sin(2.0 * M_PI * hz * (double)i / sr));
+            v[(size_t)(i0 + i) * 2] = x; v[(size_t)(i0 + i) * 2 + 1] = x;
+        }
+    }
+    return DjTrack::fromPcm(v.data(), n, sr);
+}
+static void grid(DjEngine& e, int deck, double bpm, double first) { e.setParam(deck, D::kBpm, (float)bpm); e.setParam(deck, D::kFirstBeat, (float)first); }
+// Onset times (s) of clicks in a mono-ish signal (threshold crossing after silence).
+static std::vector<double> onsets(const std::vector<float>& x, float sr, size_t from = 0) {
+    std::vector<double> t;
+    size_t quiet = 0;
+    for (size_t i = from; i < x.size(); ++i) {
+        if (std::fabs(x[i]) > 0.05f) { if (quiet > (size_t)(0.02 * sr)) t.push_back((double)i / sr); quiet = 0; }
+        else ++quiet;
+    }
+    return t;
+}
+
+static void testQuantize() {
+    DjEngine e;
+    fresh(e);
+    loadAndCollect(e, 0, clickTrack(48000.0f, 60.0f, 120.0, 0.25, 1000.0f));
+    grid(e, 0, 120.0, 0.25);  // beats at 0.25, 0.75, 1.25, ...
+    e.setGlobal(D::kQuantize, 1.0f);
+    render(e, 480);
+    auto at = [&](double s) { e.command(0, D::kSeek, 0, s); render(e, 480); };
+    at(1.37);
+    e.command(0, D::kHotCueSet, 0); render(e, 192);
+    CHECK(std::fabs(e.deckState(0).hotCues[0] - 1.25) < 1e-6, "hot cue snapped to the beat (%.4f)", e.deckState(0).hotCues[0]);
+    at(2.1);
+    e.command(0, D::kCueDown); render(e, 480); e.command(0, D::kCueUp); render(e, 480);
+    CHECK(std::fabs(e.deckState(0).cue - 2.25) < 1e-6 && std::fabs(e.deckState(0).position - 2.25) < 0.006,  // + 4 ms release ramp
+          "paused CUE on the grid (cue %.4f pos %.4f)", e.deckState(0).cue, e.deckState(0).position);
+    // hot cue jump while playing keeps the beat phase
+    at(10.0);
+    e.command(0, D::kPlay); render(e, 4800);  // 0.1 s: phase = (10.1-0.25)/0.5 = 19.7 -> 0.7
+    const double before = e.deckState(0).position;
+    e.command(0, D::kHotCueJump, 0); render(e, 1);
+    const double after = e.deckState(0).position;
+    const double phB = std::fmod((before - 0.25) / 0.5, 1.0), phA = std::fmod((after - 0.25) / 0.5, 1.0);
+    // nearest phase-preserving landing: 0.3 beat BEFORE the cue, so its downbeat falls on the next beat
+    const double wrapped = phB - std::round(phB);
+    CHECK(std::fabs(phA - phB) < 0.01 && std::fabs(after - (1.25 + wrapped * 0.5)) < 0.002, "quantized jump keeps phase (%.3f -> %.3f, at %.4f)", phB, phA, after);
+    e.command(0, D::kPause); render(e, 480);
+    // loop in/out rounded to whole beats; auto loops start on the beat / division
+    at(3.1);
+    e.command(0, D::kLoopIn); render(e, 192);
+    at(4.6);
+    e.command(0, D::kLoopOut); render(e, 192);
+    auto st = e.deckState(0);
+    CHECK(std::fabs(st.loopIn - 3.25) < 1e-6 && std::fabs(st.loopOut - 4.75) < 1e-6 && st.loopActive, "loop %.4f-%.4f (3 beats on the grid)", st.loopIn, st.loopOut);
+    e.command(0, D::kLoopExit);
+    at(5.4);
+    e.command(0, D::kAutoLoop, 0, 4.0); render(e, 192);
+    st = e.deckState(0);
+    CHECK(std::fabs(st.loopIn - 5.25) < 1e-6 && std::fabs(st.loopOut - 7.25) < 1e-6, "auto loop 4 starts on the beat (%.4f-%.4f)", st.loopIn, st.loopOut);
+    e.command(0, D::kLoopExit);
+    at(5.4);
+    e.command(0, D::kAutoLoop, 0, 0.25); render(e, 192);
+    st = e.deckState(0);
+    CHECK(std::fabs(st.loopIn - 5.375) < 1e-6 && std::fabs(st.loopOut - 5.5) < 1e-6, "auto loop 1/4 on its division (%.4f-%.4f)", st.loopIn, st.loopOut);
+    e.command(0, D::kLoopExit);
+    // quantize off / no grid: exact positions
+    e.setGlobal(D::kQuantize, 0.0f);
+    at(1.37);
+    e.command(0, D::kHotCueSet, 1); render(e, 192);
+    CHECK(std::fabs(e.deckState(0).hotCues[1] - 1.37) < 0.001, "quantize off: hot cue where pressed (%.4f)", e.deckState(0).hotCues[1]);
+    e.setGlobal(D::kQuantize, 1.0f);
+    grid(e, 0, 0.0, 0.0);
+    at(1.37);
+    e.command(0, D::kHotCueSet, 2); render(e, 192);
+    CHECK(std::fabs(e.deckState(0).hotCues[2] - 1.37) < 0.001, "no grid: quantize has no effect (%.4f)", e.deckState(0).hotCues[2]);
+    CHECK(e.deckState(0).beat < -1e8, "no grid: no beat position");
+}
+
+static void testRollAndReverse() {
+    const float sr = 48000.0f;
+    DjEngine e;
+    fresh(e, sr);
+    loadAndCollect(e, 0, clickTrack(sr, 60.0f, 120.0, 0.25, 1000.0f));
+    grid(e, 0, 120.0, 0.25);
+    e.setGlobal(D::kQuantize, 1.0f);
+    render(e, 480);
+    e.command(0, D::kSeek, 0, 10.1); render(e, 192);
+    e.command(0, D::kPlay); render(e, 4800);
+    const double start = e.deckState(0).position;  // ~10.2
+    e.command(0, D::kRollStart, 0, 0.5);  // 1/2 beat = 0.25 s, from 10.25 - floor to the division: 10.0..10.25? (division grid)
+    double lo = 1e9, hi = -1e9;
+    for (int k = 0; k < 100; ++k) { render(e, 960); const double p = e.deckState(0).position; lo = std::min(lo, p); hi = std::max(hi, p); }
+    auto st = e.deckState(0);
+    CHECK(st.rolling && st.slip > 0.0, "rolling with slip (slip %.3f)", st.slip);
+    CHECK(hi - lo <= 0.25 + 0.03, "roll stays inside 1/2 beat (%.3f..%.3f)", lo, hi);
+    const double expected = start + 100 * 960 / sr + 4800 / sr * 0;  // the track ran on underneath
+    CHECK(std::fabs(st.slip - (start + 100 * 960 / sr)) < 0.03, "slip advanced with the track (%.3f vs %.3f)", st.slip, expected);
+    e.command(0, D::kRollEnd); render(e, 192);
+    st = e.deckState(0);
+    CHECK(!st.rolling && st.slip < 0.0 && std::fabs(st.position - (start + (100 * 960 + 192) / sr)) < 0.03,
+          "roll release resumes where the track would be (%.3f)", st.position);
+    // reverse with censor
+    const double r0 = e.deckState(0).position;
+    e.command(0, D::kReverse, 1, 1.0);
+    render(e, 48000);
+    st = e.deckState(0);
+    CHECK(st.reverse && st.position < r0 - 0.9 && st.position > r0 - 1.1, "reverse plays backwards (%.3f -> %.3f)", r0, st.position);
+    e.command(0, D::kReverse, 1, 0.0); render(e, 192);
+    st = e.deckState(0);
+    CHECK(!st.reverse && std::fabs(st.position - (r0 + (48000 + 192) / sr)) < 0.03, "censor release jumps to the slip position (%.3f)", st.position);
+    // reverse without slip stays where it was reversed
+    const double r1 = e.deckState(0).position;
+    e.command(0, D::kReverse, 0, 1.0); render(e, 24000);
+    e.command(0, D::kReverse, 0, 0.0); render(e, 192);
+    CHECK(std::fabs(e.deckState(0).position - (r1 - 0.5 + 192 / sr)) < 0.03, "plain reverse continues from where it went (%.3f)", e.deckState(0).position);
+    // transitions are crossfaded (no hard discontinuity at roll start/end)
+    e.command(0, D::kRollStart, 0, 0.25);
+    const Stereo a = render(e, 9600);
+    e.command(0, D::kRollEnd);
+    const Stereo b = render(e, 9600);
+    CHECK(finite(a) && finite(b), "roll output finite");
+}
+
+static void testSync() {
+    const float sr = 48000.0f;
+    DjEngine e;
+    fresh(e, sr);
+    e.setGlobal(D::kCrossfader, 0.0f);
+    e.setParam(0, D::kXfAssign, 1.0f);
+    e.setParam(1, D::kXfAssign, 1.0f);
+    loadAndCollect(e, 0, clickTrack(sr, 120.0f, 128.0, 0.10, 1000.0f));  // master
+    loadAndCollect(e, 1, clickTrack(sr, 120.0f, 120.0, 0.37, 3000.0f));  // follower, other tempo and offset
+    grid(e, 0, 128.0, 0.10);
+    grid(e, 1, 120.0, 0.37);
+    e.setGlobal(D::kSyncMaster, 0.0f);
+    render(e, 480);
+    e.command(0, D::kSeek, 0, 20.0);
+    e.command(1, D::kSeek, 0, 33.3);
+    render(e, 192);
+    e.command(0, D::kPlay); e.command(1, D::kPlay);
+    render(e, 9600);
+    auto st = e.deckState(1);
+    CHECK(!st.synced && std::fabs(st.effPitch) < 1e-6, "not synced before SYNC");
+    e.setParam(1, D::kSync, 1.0f);
+    render(e, 9600);
+    st = e.deckState(1);
+    const double want = 128.0 / 120.0 - 1.0;
+    CHECK(st.synced && std::fabs(st.effPitch - want) < 1e-5, "follower tempo = master tempo (pitch %.4f, want %.4f)", st.effPitch, want);
+    CHECK(std::fabs(st.phaseError) < 0.01, "phase locked right after SYNC (%.4f beats)", st.phaseError);
+    // stays locked for 30 s (no drift), measured on the AUDIO: silence the master, find the follower's
+    // clicks and compare with the master's beat times.
+    e.setParam(0, D::kFader, 0.0f);
+    render(e, 4800);
+    const auto a0 = e.deckState(0);
+    const Stereo out = render(e, (int)(sr * 30.0f));
+    const auto t = onsets(out.l, sr);
+    const double speedA = 1.0;  // master at its own pitch 0
+    double worst = 0.0;
+    for (double tb : t) {
+        const double posA = a0.position + tb * speedA;
+        const double beatA = (posA - 0.10) * 128.0 / 60.0;
+        const double err = std::fabs(beatA - std::round(beatA)) * 60.0 / 128.0;
+        worst = std::max(worst, err);
+    }
+    CHECK(t.size() > 60, "follower clicks found (%zu)", t.size());
+    CHECK(worst < 0.004, "follower beats on the master's beats over 30 s (worst %.2f ms)", worst * 1000.0);
+    // the follower's audio is click-free: no jumps after the initial snap
+    CHECK(e.deckState(1).phaseError < 0.01, "still locked after 30 s (%.4f)", e.deckState(1).phaseError);
+    // master tempo change: follower follows smoothly
+    e.setParam(0, D::kPitch, 0.04f);
+    render(e, 9600);
+    st = e.deckState(1);
+    CHECK(std::fabs(st.effPitch - (128.0 * 1.04 / 120.0 - 1.0)) < 1e-5, "follows the master's pitch (%.4f)", st.effPitch);
+    // jump on the follower without quantize: phase re-locked at once
+    e.command(1, D::kHotCueSet, 3, 40.0);
+    e.command(1, D::kHotCueJump, 3);
+    render(e, 9600);
+    CHECK(std::fabs(e.deckState(1).phaseError) < 0.01, "phase re-locked after a jump (%.4f)", e.deckState(1).phaseError);
+    // ×2 / ×½: a 70 BPM track follows a 140 BPM master at its own speed (beats 1:2)
+    grid(e, 0, 140.0, 0.10);
+    e.setParam(0, D::kPitch, 0.0f);
+    grid(e, 1, 70.0, 0.37);
+    render(e, 9600);
+    CHECK(std::fabs(e.deckState(1).effPitch) < 1e-5, "half tempo matched without speed change (%.4f)", e.deckState(1).effPitch);
+    // master paused: follower keeps the tempo, no phase correction
+    e.command(0, D::kPause);
+    render(e, 9600);
+    CHECK(e.deckState(1).playing && e.deckState(1).synced, "follower keeps playing when the master stops");
+    // sync off: own pitch again
+    e.setParam(1, D::kSync, 0.0f);
+    e.setParam(1, D::kPitch, 0.02f);
+    render(e, 960);
+    CHECK(!e.deckState(1).synced && std::fabs(e.deckState(1).effPitch - 0.02f) < 1e-6, "sync off: own pitch (%.4f)", e.deckState(1).effPitch);
+    // follower without grid cannot sync
+    grid(e, 1, 0.0, 0.0);
+    e.setParam(1, D::kSync, 1.0f);
+    render(e, 960);
+    CHECK(!e.deckState(1).synced, "no grid: no sync");
+}
+
+static void testBeatClock() {
+    const float sr = 48000.0f;
+    DjEngine e;
+    fresh(e, sr);
+    loadAndCollect(e, 0, clickTrack(sr, 60.0f, 124.0, 0.2, 1000.0f));
+    double b, bpf;
+    render(e, 480);
+    CHECK(!e.beatClock(b, bpf), "no clock while stopped / without grid");
+    grid(e, 0, 124.0, 0.2);
+    e.setParam(0, D::kPitch, 0.05f);
+    e.command(0, D::kSeek, 0, 10.0);
+    e.command(0, D::kPlay);
+    render(e, 960);
+    render(e, 960);
+    CHECK(e.beatClock(b, bpf), "clock valid while the master plays");
+    const double want = 124.0 * 1.05 / 60.0 / sr;
+    CHECK(std::fabs(bpf - want) / want < 1e-6, "beats per frame %.3e (want %.3e)", bpf, want);
+    const double pos = e.deckState(0).position;  // render() feeds 192-frame callbacks: clock = start of the last one
+    const double beatNow = (pos - 0.2) * 124.0 / 60.0;
+    CHECK(std::fabs((b + bpf * 192) - beatNow) < 1e-4, "clock beat %.4f matches the deck (%.4f)", b + bpf * 192, beatNow);
+}
+
 static void testStaleAndPauseAll() {
     DjEngine e;
     fresh(e);

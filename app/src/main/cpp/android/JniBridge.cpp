@@ -5,6 +5,7 @@
 #include <vector>
 
 #include "../dsp/Analysis.h"
+#include "../dsp/DjAnalysis.h"
 #include "FxEngine.h"
 
 using fx::FxEngine;
@@ -315,6 +316,18 @@ FX_JNI(void, nativeDjTrackSetMarks)(JNIEnv* env, jobject, jlong handle, jdouble 
     t->setMarks(cue, h, (int)n);
 }
 
+// Beat analysis of a (decoded) track on the calling thread: [bpm, firstBeat, confidence, variable,
+// bpmMin, bpmMax, beatsPerBar, version]. False if the track is too short.
+FX_JNI(jboolean, nativeDjAnalyze)(JNIEnv* env, jobject, jlong handle, jdoubleArray out) {
+    auto* t = reinterpret_cast<fx::DjTrack*>(handle);
+    if (!t) return JNI_FALSE;
+    fx::DjAnalysis a;
+    const bool ok = fx::analyzeBeats(t->pcm(), t->available(), t->sampleRate(), a);
+    double tmp[8] = {a.bpm, a.firstBeat, a.confidence, a.variable ? 1.0 : 0.0, a.bpmMin, a.bpmMax, (double)a.beatsPerBar, (double)fx::kDjAnalysisVersion};
+    env->SetDoubleArrayRegion(out, 0, std::min<jsize>(env->GetArrayLength(out), 8), tmp);
+    return ok ? JNI_TRUE : JNI_FALSE;
+}
+
 FX_JNI(void, nativeDjLoad)(JNIEnv*, jobject, jint deck, jlong handle) {
     FxEngine::instance().dj().load(deck, reinterpret_cast<fx::DjTrack*>(handle));
 }
@@ -351,12 +364,14 @@ FX_JNI(void, nativeDjCollect)(JNIEnv*, jobject) { FxEngine::instance().dj().coll
 FX_JNI(void, nativeDjState)(JNIEnv* env, jobject, jint deck, jdoubleArray out) {
     auto& dj = FxEngine::instance().dj();
     const auto st = dj.deckState(deck);
-    double tmp[18];
+    double tmp[22];
     tmp[0] = st.position; tmp[1] = st.length;
-    tmp[2] = (st.loaded ? 1 : 0) | (st.playing ? 2 : 0) | (st.complete ? 4 : 0) | (st.scratching ? 8 : 0) | (st.loopActive ? 16 : 0) | (st.buffering ? 32 : 0);
+    tmp[2] = (st.loaded ? 1 : 0) | (st.playing ? 2 : 0) | (st.complete ? 4 : 0) | (st.scratching ? 8 : 0) | (st.loopActive ? 16 : 0) |
+             (st.buffering ? 32 : 0) | (st.synced ? 64 : 0) | (st.rolling ? 128 : 0) | (st.reverse ? 256 : 0);
     tmp[3] = st.cue; tmp[4] = st.loopIn; tmp[5] = st.loopOut; tmp[6] = st.rate; tmp[7] = st.peak; tmp[8] = (double)st.stampNs;
     tmp[9] = dj.masterPeak();
     for (int i = 0; i < 8; ++i) tmp[10 + i] = st.hotCues[i];
-    const jsize n = std::min<jsize>(env->GetArrayLength(out), 18);
+    tmp[18] = st.beat; tmp[19] = st.effPitch; tmp[20] = st.slip; tmp[21] = st.phaseError;
+    const jsize n = std::min<jsize>(env->GetArrayLength(out), 22);
     env->SetDoubleArrayRegion(out, 0, n, tmp);
 }

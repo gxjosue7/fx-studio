@@ -944,6 +944,7 @@ static void testPads() {
 
 #include "drum_tests.inc"
 #include "dj_tests.inc"
+#include "dj_analysis_tests.inc"
 
 int main(int argc, char** argv) {
     const char* dump = argc > 1 ? argv[1] : nullptr;
@@ -992,6 +993,13 @@ int main(int argc, char** argv) {
                        {"dj: progressive load, load while playing", djtest::testProgressiveAndLoadWhilePlaying},
                        {"dj: stale commands, pause all", djtest::testStaleAndPauseAll},
                        {"dj: saved marks travel with the track", djtest::testMarksTravelWithTrack},
+                       {"dj: quantize (hot cues, cue, loops)", djtest::testQuantize},
+                       {"dj: roll and reverse with slip", djtest::testRollAndReverse},
+                       {"dj: sync (tempo + phase, drift, x2, jumps)", djtest::testSync},
+                       {"dj: beat clock", djtest::testBeatClock},
+                       {"dj analysis: known tempos, grid, downbeat", djatest::testKnownTempos},
+                       {"dj analysis: variable tempo, noise, silence", djatest::testVariableTempoAndNoBeat},
+                       {"dj analysis: noise bed, intro, speed", djatest::testRobustness},
                        {"dj: FX slots and tempo", djtest::testFxSlotsAndTempo},
                        {"dj: concurrency and cpu", djtest::testConcurrencyAndCpu}};
     std::printf("[drums: catalog json]\n");

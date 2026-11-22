@@ -8,6 +8,16 @@
 //   → crossfader (smooth / linear / sharp curves, per-deck assign) → 2 master FX slots
 //   → master volume → (FxEngine::processMaster: limiter + meters) → output
 //
+// Beat grid (per deck: kBpm + kFirstBeat, from the analysis or the user) drives:
+//   QUANTIZE (global): hot cues / cue / loop in-out / auto loops / rolls land on the grid; a hot
+//            cue jump while playing keeps the current beat phase.
+//   SYNC (per deck): a follower takes the master's tempo (×½/×1/×2, whichever is closest) and keeps
+//            its beat phase locked: a crossfaded phase snap when sync engages or after a jump, then a
+//            gentle speed correction (≤ ±4 %) for drift.
+//   ROLL: momentary loop of a beat division with SLIP (the track keeps running underneath and
+//         playback continues there on release). REVERSE: backwards playback, optionally with slip.
+//   Beat clock: the master deck's beat position for the sampler (quantized pads, drum machine sync).
+//
 // Threading as in DrumEngine: control calls write atomics or push time-stamped events (stale
 // transport events are dropped: a press never acts seconds later); tracks/effects are swapped through
 // atomic pointers and retired to a control thread. No allocation, lock or syscall on the audio thread.
@@ -44,12 +54,17 @@ public:
         kXfAssign,      // 0 = A side, 1 = THRU, 2 = B side
         kBpm,           // analysed / tapped BPM of the track (0 = unknown)
         kFirstBeat,     // seconds of the first beat (beat grid)
+        kSync,          // 1 = follow the sync master (tempo + phase)
         kDeckParamCount
     };
-    enum Global : int { kCrossfader = 0, kXfCurve, kMasterVolume, kGlobalCount };  // xfader -1..1, curve 0 smooth/1 linear/2 sharp, master dB
+    // xfader -1..1, curve 0 smooth/1 linear/2 sharp, master dB, quantize 0/1, sync master deck 0/1
+    enum Global : int { kCrossfader = 0, kXfCurve, kMasterVolume, kQuantize, kSyncMaster, kGlobalCount };
     enum Command : int {
         kPlay = 0, kPause, kPlayPause, kCueDown, kCueUp, kSeek, kHotCueSet, kHotCueJump, kHotCueDelete,
-        kLoopIn, kLoopOut, kLoopExit, kReloop, kAutoLoop, kBeatJump, kJogTouch, kJogMove, kSetCue
+        kLoopIn, kLoopOut, kLoopExit, kReloop, kAutoLoop, kBeatJump, kJogTouch, kJogMove, kSetCue,
+        kRollStart,     // value = beats (loop roll with slip while held)
+        kRollEnd,
+        kReverse        // value 1/0; index 1 = slip ("censor": playback resumes where it would have been)
     };
 
     DjEngine();
@@ -87,6 +102,11 @@ public:
         float rate = 1.0f;      // effective speed
         float peak = 0.0f;      // channel meter (post fader)
         int64_t stampNs = 0;    // steady-clock time of this snapshot (for UI extrapolation)
+        double beat = -1e9;     // beat position on the grid (beats from the first beat), -1e9 = no grid
+        float effPitch = 0.0f;  // pitch actually applied (the sync master's tempo when following)
+        double slip = -1.0;     // seconds where the track continues underneath (roll / censor), -1 = none
+        bool synced = false, rolling = false, reverse = false;
+        float phaseError = 0.0f;  // follower beat phase error vs master (beats, -0.5..0.5)
     };
     DeckState deckState(int deck) const;
     float masterPeak() const { return masterPeak_.load(std::memory_order_relaxed); }
@@ -95,6 +115,12 @@ public:
 
     // ---- audio thread ----
     void renderAdd(float* l, float* r, int n);
+    // Beat clock at the start of the last renderAdd call (master deck playing with a grid).
+    bool beatClock(double& beat, double& beatsPerFrame) const {
+        beat = clockBeat_;
+        beatsPerFrame = clockBpf_;
+        return clockValid_;
+    }
 
 private:
     struct Deck;
@@ -111,6 +137,14 @@ private:
     void jumpTo(Deck& d, double frame);
     void renderDeck(Deck& d, float* l, float* r, int n);
     double beatFrames(const Deck& d, double beats) const;
+    bool hasGrid(const Deck& d) const;
+    double beatLen(const Deck& d) const;        // track frames per beat
+    double beatAt(const Deck& d, double frame) const;
+    double frameAt(const Deck& d, double beat) const;
+    double snap(const Deck& d, double frame) const;  // nearest beat (when quantize is on)
+    bool quantize() const;
+    void updateSync();
+    void updateClock();
 
     float sr_ = 48000.0f;
     bool prepared_ = false;
@@ -127,6 +161,8 @@ private:
     float bufL_[kDecks][kMaxBlock] = {}, bufR_[kDecks][kMaxBlock] = {};
     float dryL_[kMaxBlock] = {}, dryR_[kMaxBlock] = {};
     int64_t (*clock_)() = &steadyNowNs;
+    bool clockValid_ = false;
+    double clockBeat_ = 0.0, clockBpf_ = 0.0;
 };
 
 }  // namespace fx
