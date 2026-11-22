@@ -8,6 +8,7 @@
 #include <mutex>
 #include <vector>
 
+#include "../dsp/DjEngine.h"
 #include "../dsp/DrumEngine.h"
 #include "../dsp/FxChain.h"
 #include "../dsp/PadBank.h"
@@ -16,7 +17,7 @@
 
 namespace fx {
 
-enum class Source : int { Test = 0, External = 1, Mic = 2, Pads = 3 };
+enum class Source : int { Test = 0, External = 1, Mic = 2, Pads = 3, Dj = 4 };
 
 // Indices of the status array exposed through JNI (keep in sync with EngineStatus.kt).
 enum StatusIndex : int {
@@ -34,6 +35,7 @@ public:
     FxChain& chain() { return chain_; }
     PadBank& pads() { return pads_; }
     DrumEngine& drums() { return drums_; }
+    DjEngine& dj() { return dj_; }
     int start(Source source, int sampleRate);
     void stop();
     bool running() const { return running_.load(); }
@@ -64,6 +66,7 @@ private:
     FxChain chain_;
     PadBank pads_;
     DrumEngine drums_;
+    DjEngine dj_;
     bool padsPrepared_ = false;
     TestSignal test_;
     SpscRing ring_;

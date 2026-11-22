@@ -22,6 +22,7 @@
 
 #include "DrumEffects.h"
 #include "DrumSynth.h"
+#include "FxSlot.h"
 
 namespace fx {
 
@@ -121,11 +122,6 @@ public:
     void renderAdd(float* l, float* r, int n);
 
 private:
-    struct Instance {
-        std::unique_ptr<Effect> fx;
-        int type = -1;
-    };
-    struct Slot;
     struct Pad;
     // Who caused an event: cancelling rules depend on it (sequencer stop, kit change).
     enum Origin : int { kLive = 0, kSequencer = 1, kPerform = 2 };
@@ -139,12 +135,11 @@ private:
         double at = 0.0;   // samples from block start (scheduler)
         int64_t ns = 0;    // live events: steady-clock time of the user action
     };
-    struct Retired { int kind; void* p; };
 
-    Slot* slotFor(int target, int slot);
-    const Slot* slotFor(int target, int slot) const;
+    FxSlot* slotFor(int target, int slot);
+    const FxSlot* slotFor(int target, int slot) const;
     void pushEvent(const Event& e);
-    void retire(int kind, void* p);
+    static void deleteSample(void* p) { delete static_cast<SampleData*>(p); }
     void processBlock(float* l, float* r, int n);
     void installPending();
     void handleEvent(const Event& e, int offset);
@@ -157,7 +152,6 @@ private:
     void cancelAllHits();
     void cancelPad(int pad);
     void fireStep(int step, int offset);
-    void runSlot(Slot& s, float* l, float* r, int n, bool& tail);
     int findPadInGroup(int group, int nth) const;
     double beatsToSamples(double beats) const;
     void stopNow();
@@ -167,10 +161,10 @@ private:
 
     float sr_ = 48000.0f;
     bool prepared_ = false;
-    std::mutex control_, events_;
+    std::mutex control_;
 
     std::vector<std::unique_ptr<Pad>> pads_;
-    std::vector<std::unique_ptr<Slot>> groupSlots_, masterSlots_;
+    std::vector<std::unique_ptr<FxSlot>> groupSlots_, masterSlots_;
     DrumVoice voices_[kVoices];
     uint32_t voiceAge_ = 0;
 
@@ -181,11 +175,8 @@ private:
 
     // lock-free rings
     static constexpr int kEventCap = 512;
-    Event ring_[kEventCap];
-    std::atomic<int> ringHead_{0}, ringTail_{0};
-    static constexpr int kRetireCap = 512;
-    Retired retired_[kRetireCap];
-    std::atomic<int> retHead_{0}, retTail_{0};
+    EventRing<Event, kEventCap> events_;
+    RetireRing retire_;
     std::atomic<uint32_t> dropped_{0};
     std::atomic<bool> bypass_{false};
     std::atomic<uint32_t> stale_{0};

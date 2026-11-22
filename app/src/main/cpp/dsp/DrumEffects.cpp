@@ -5,9 +5,6 @@
 namespace fx {
 
 namespace {
-std::atomic<float> gTempo{120.0f};
-
-float beatsToSamples(float beats, float sr) { return beats * 60.0f / clampf(drumTempo(), 20.0f, 400.0f) * sr; }
 
 // ---------------------------------------------------------------------------------------------
 // Punch Enhancer: transient boost driven by fast/slow envelopes + low-shelf weight.
@@ -406,7 +403,7 @@ public:
     void onActivate() override {
         static const float beats[] = {1.0f, 0.5f, 0.25f, 0.125f};
         const int d = (int)(clampf(p[kDivision], 0.0f, 3.0f) + 0.5f);
-        len_ = std::min(max_, std::max(64, (int)beatsToSamples(beats[d], sr)));
+        len_ = std::min(max_, std::max(64, (int)beatsToSamples(beats[d])));
         state_ = 1;
         pos_ = 0;
         level_ = 1.0f;
@@ -469,7 +466,7 @@ protected:
     void process(float* l, float* r, int n) override {
         static const float beats[] = {1.0f, 0.5f, 0.75f, 0.25f, 2.0f / 3.0f, 1.0f / 3.0f};
         const int d = (int)(clampf(p[kDivision], 0.0f, 5.0f) + 0.5f);
-        const float want = clampf(beatsToSamples(beats[d], sr), 16.0f, dl_.maxDelay() - 4.0f);
+        const float want = clampf(beatsToSamples(beats[d]), 16.0f, dl_.maxDelay() - 4.0f);
         if (!primedTime_) { time_.snap(want); primedTime_ = true; }
         time_.setTarget(want);
         const bool pp = p[kPingPong] > 0.5f;
@@ -566,7 +563,7 @@ protected:
     void process(float* l, float* r, int n) override {
         static const float bars[] = {0.5f, 1.0f, 2.0f, 4.0f};
         const int pi = (int)(clampf(p[kPeriod], 0.0f, 3.0f) + 0.5f);
-        const double len = std::max(64.0f, beatsToSamples(bars[pi] * 4.0f, sr));
+        const double len = std::max(64.0f, beatsToSamples(bars[pi] * 4.0f));
         const int type = (int)(p[kType] + 0.5f), shape = (int)(p[kShape] + 0.5f);
         const float lo = std::min(p[kMin], p[kMax]), hi = std::max(p[kMin], p[kMax]);
         for (int i = 0; i < n; ++i) {
@@ -664,8 +661,6 @@ std::vector<EffectInfo> buildDrumFx() {
 }
 }  // namespace
 
-void setDrumTempo(float bpm) { if (std::isfinite(bpm)) gTempo.store(clampf(bpm, 20.0f, 400.0f), std::memory_order_relaxed); }
-float drumTempo() { return gTempo.load(std::memory_order_relaxed); }
 
 const std::vector<EffectInfo>& drumOnlyEffects() {
     static const std::vector<EffectInfo> v = buildDrumFx();

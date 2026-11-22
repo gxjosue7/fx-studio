@@ -943,6 +943,7 @@ static void testPads() {
 }
 
 #include "drum_tests.inc"
+#include "dj_tests.inc"
 
 int main(int argc, char** argv) {
     const char* dump = argc > 1 ? argv[1] : nullptr;
@@ -979,7 +980,19 @@ int main(int argc, char** argv) {
                        {"drums: user samples", drumtest::testSamples},
                        {"drums: concurrency", drumtest::testConcurrency},
                        {"drums: cpu", drumtest::testCpu},
-                       {"drums: no involuntary triggers", drumtest::testNoInvoluntaryTriggers}};
+                       {"drums: no involuntary triggers", drumtest::testNoInvoluntaryTriggers},
+                       {"dj: shared components", djtest::testSharedComponents},
+                       {"dj: track storage", djtest::testTrackStorage},
+                       {"dj: playback accuracy and pitch", djtest::testPlaybackAccuracy},
+                       {"dj: independent decks and crossfader", djtest::testIndependentDecksAndCrossfader},
+                       {"dj: click-free transport", djtest::testClickFree},
+                       {"dj: cue, hot cues, loops, beat jump", djtest::testCueHotCuesLoops},
+                       {"dj: EQ, trim, filter, fader", djtest::testEqTrimFilterFader},
+                       {"dj: jog wheel", djtest::testJog},
+                       {"dj: progressive load, load while playing", djtest::testProgressiveAndLoadWhilePlaying},
+                       {"dj: stale commands, pause all", djtest::testStaleAndPauseAll},
+                       {"dj: FX slots and tempo", djtest::testFxSlotsAndTempo},
+                       {"dj: concurrency and cpu", djtest::testConcurrencyAndCpu}};
     std::printf("[drums: catalog json]\n");
     drumtest::testCatalogJson(drumDump);
     for (const auto& t : tests) {

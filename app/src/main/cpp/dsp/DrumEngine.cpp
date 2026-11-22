@@ -45,32 +45,14 @@ float globalMin(int id) { return id < kNamedGlobals ? kGlobalSpecs[id].mn : id <
 float globalMax(int id) { return id < kNamedGlobals ? kGlobalSpecs[id].mx : id < DrumEngine::kGroupMute0 ? 6.0f : 1.0f; }
 float globalDef(int id) { return id < kNamedGlobals ? kGlobalSpecs[id].def : 0.0f; }
 
-constexpr int kRetInstance = 0, kRetSample = 1;
 }  // namespace
-
-struct DrumEngine::Slot {
-    std::atomic<Instance*> pending{nullptr};
-    Instance* cur = nullptr;
-    std::atomic<int> ctlType{-1};
-    std::atomic<int> paramType{-1};
-    std::atomic<bool> enabled{false};
-    std::atomic<float> mix{1.0f};
-    std::atomic<float> params[Effect::kMaxParams];
-    std::atomic<uint32_t> version{1};
-    uint32_t applied = 0;
-    bool wasOn = false;
-    bool tailFx = false;
-    Smoother wet;
-    float instSr = 0.0f;
-    Slot() { for (auto& p : params) p.store(0.0f); }
-};
 
 struct DrumEngine::Pad {
     std::atomic<int> sound{-1};
     std::atomic<float> p[kPadParamCount];
     std::atomic<uint32_t> triggers{0};
     std::atomic<float> level{0.0f};
-    std::unique_ptr<Slot> slots[kPadSlots];
+    std::unique_ptr<FxSlot> slots[kPadSlots];
     // audio thread
     Smoother vol;
     float panL = 1.0f, panR = 1.0f;
@@ -86,7 +68,7 @@ struct DrumEngine::Pad {
     std::atomic<bool> repeatPub{false};  // published for the UI (pad visibly repeating)
     Pad() {
         for (int k = 0; k < kPadParamCount; ++k) p[k].store(kPadRanges[k].def);
-        for (auto& s : slots) s = std::make_unique<Slot>();
+        for (auto& s : slots) s = std::make_unique<FxSlot>();
     }
     float get(int k) const { return p[k].load(std::memory_order_relaxed); }
 };
@@ -95,8 +77,8 @@ DrumEngine::DrumEngine() {
     (void)drumRegistry();  // builds/normalises the instrument table off the audio thread
     (void)drumOnlyEffects();
     for (int i = 0; i < kMaxPads; ++i) pads_.push_back(std::make_unique<Pad>());
-    for (int i = 0; i < kGroups * kGroupSlots; ++i) groupSlots_.push_back(std::make_unique<Slot>());
-    for (int i = 0; i < kMasterSlots; ++i) masterSlots_.push_back(std::make_unique<Slot>());
+    for (int i = 0; i < kGroups * kGroupSlots; ++i) groupSlots_.push_back(std::make_unique<FxSlot>());
+    for (int i = 0; i < kMasterSlots; ++i) masterSlots_.push_back(std::make_unique<FxSlot>());
     for (int i = 0; i < kGlobalCount; ++i) globals_[i].store(globalDef(i));
     for (int t = 0; t < kMaxPads; ++t) {
         for (int s = 0; s < kMaxSteps; ++s) pattern_[t][s].store(0);
@@ -108,15 +90,7 @@ DrumEngine::DrumEngine() {
 }
 
 DrumEngine::~DrumEngine() {
-    collect();
-    auto freeSlot = [](Slot& s) {
-        delete s.pending.exchange(nullptr);
-        delete s.cur;
-        s.cur = nullptr;
-    };
-    for (auto& p : pads_) for (auto& s : p->slots) freeSlot(*s);
-    for (auto& s : groupSlots_) freeSlot(*s);
-    for (auto& s : masterSlots_) freeSlot(*s);
+    collect();  // FxSlot destructors free their own instances
     for (int k = 0; k < kSampleSlots; ++k) {
         delete samplePending_[k].exchange(nullptr);
         delete sampleCur_[k];
@@ -136,20 +110,7 @@ void DrumEngine::prepare(float sampleRate) {
         grpQuiet_[g] = 10.0f;
     }
     for (auto& v : voices_) { v.prepare(sr_); v.kill(); v.owner = -1; }
-    auto prep = [this](Slot& s) {
-        if (Instance* p = s.pending.exchange(nullptr)) { delete s.cur; s.cur = p; s.instSr = sr_; s.applied = 0; }
-        s.wet.setup(sr_, 12.0f);
-        s.wet.snap(0.0f);
-        s.wasOn = false;
-        if (s.cur && s.cur->fx) {
-            const EffectInfo* info = chainEffect(s.cur->type);
-            s.cur->fx->prepare(sr_, kMaxBlock);
-            for (size_t k = 0; info && k < info->params.size(); ++k) s.cur->fx->setParam((int)k, s.params[k].load());
-            s.cur->fx->resetAll();
-            s.tailFx = info && info->hasTail;
-        }
-        s.applied = 0;
-    };
+    auto prep = [this](FxSlot& s) { s.prepare(sr_, kMaxBlock); };
     for (auto& p : pads_) {
         for (auto& s : p->slots) prep(*s);
         p->vol.setup(sr_, 15.0f);
@@ -163,13 +124,7 @@ void DrumEngine::prepare(float sampleRate) {
     for (auto& s : masterSlots_) prep(*s);
     for (int k = 0; k < kSampleSlots; ++k)
         if (SampleData* d = samplePending_[k].exchange(nullptr)) { delete sampleCur_[k]; sampleCur_[k] = d; }
-    // retired objects can be freed directly: no audio callback is running
-    while (retHead_.load() != retTail_.load()) {
-        const Retired& r = retired_[retHead_.load()];
-        if (r.kind == kRetInstance) delete static_cast<Instance*>(r.p);
-        else delete static_cast<SampleData*>(r.p);
-        retHead_.store((retHead_.load() + 1) % kRetireCap);
-    }
+    retire_.drain();  // retired objects can be freed directly: no audio callback is running
     masterVol_.setup(sr_, 20.0f);
     masterVol_.snap(dbToGain(globals_[kMasterVolume].load()));
     revRet_.setup(sr_, 20.0f);
@@ -195,11 +150,7 @@ void DrumEngine::prepare(float sampleRate) {
     curStepPub_.store(-1);
     seenConfig_ = 0;
     seenReset_ = resetEpoch_.load();
-    {
-        // Taps queued while no stream was running must not fire when it (re)starts.
-        std::lock_guard<std::mutex> ev(events_);
-        ringHead_.store(ringTail_.load());
-    }
+    events_.flush();  // taps queued while no stream was running must not fire when it (re)starts
     for (auto& p : pads_) { p->lastSound = p->sound.load(); p->repeatPub.store(false); }
     prepared_ = true;
 }
@@ -234,12 +185,7 @@ int DrumEngine::padSound(int pad) const {
 }
 
 void DrumEngine::pushEvent(const Event& e) {
-    std::lock_guard<std::mutex> lock(events_);
-    const int t = ringTail_.load(std::memory_order_relaxed);
-    const int next = (t + 1) % kEventCap;
-    if (next == ringHead_.load(std::memory_order_acquire)) { dropped_.fetch_add(1); return; }
-    ring_[t] = e;
-    ringTail_.store(next, std::memory_order_release);
+    if (!events_.push(e)) dropped_.fetch_add(1);
 }
 
 int64_t DrumEngine::steadyNowNs() {
@@ -287,7 +233,7 @@ bool DrumEngine::repeatActive(int pad) const {
     return pad >= 0 && pad < kMaxPads && pads_[(size_t)pad]->repeatPub.load(std::memory_order_relaxed);
 }
 
-DrumEngine::Slot* DrumEngine::slotFor(int target, int slot) {
+FxSlot* DrumEngine::slotFor(int target, int slot) {
     if (target >= 0 && target < kMaxPads) return slot >= 0 && slot < kPadSlots ? pads_[(size_t)target]->slots[slot].get() : nullptr;
     if (target >= kTargetGroup && target < kTargetGroup + kGroups)
         return slot >= 0 && slot < kGroupSlots ? groupSlots_[(size_t)((target - kTargetGroup) * kGroupSlots + slot)].get() : nullptr;
@@ -295,69 +241,42 @@ DrumEngine::Slot* DrumEngine::slotFor(int target, int slot) {
     return nullptr;
 }
 
-const DrumEngine::Slot* DrumEngine::slotFor(int target, int slot) const {
+const FxSlot* DrumEngine::slotFor(int target, int slot) const {
     return const_cast<DrumEngine*>(this)->slotFor(target, slot);
 }
 
 bool DrumEngine::setSlotEffect(int target, int slot, int chainIndex) {
     std::unique_lock<std::mutex> lock(control_);
-    Slot* s = slotFor(target, slot);
+    FxSlot* s = slotFor(target, slot);
     if (!s) return false;
-    if (chainIndex >= chainEffectCount()) return false;
-    if (chainIndex < -1) chainIndex = -1;
-    if (s->ctlType.load() == chainIndex) return true;
-    auto* inst = new Instance();
-    inst->type = chainIndex;
-    const EffectInfo* info = chainEffect(chainIndex);
-    if (info) {
-        inst->fx = info->create();
-        inst->fx->prepare(sr_, kMaxBlock);
-    }
-    s->paramType.store(-2, std::memory_order_release);  // params in flux
-    for (int k = 0; k < Effect::kMaxParams; ++k) {
-        const float d = info && k < (int)info->params.size() ? info->params[(size_t)k].def : 0.0f;
-        s->params[k].store(d, std::memory_order_relaxed);
-        if (inst->fx) inst->fx->setParam(k, d);
-    }
-    if (inst->fx) inst->fx->resetAll();
-    s->ctlType.store(chainIndex);
-    s->paramType.store(chainIndex, std::memory_order_release);
-    s->version.fetch_add(1, std::memory_order_release);
-    delete s->pending.exchange(inst, std::memory_order_acq_rel);  // a previous request never installed
+    const bool ok = s->setEffect(chainIndex, sr_, kMaxBlock);
     configEpoch_.fetch_add(1, std::memory_order_release);
     lock.unlock();
     collect();
-    return true;
+    return ok;
 }
 
 void DrumEngine::setSlotEnabled(int target, int slot, bool on) {
-    if (Slot* s = slotFor(target, slot)) s->enabled.store(on, std::memory_order_relaxed);
+    if (FxSlot* s = slotFor(target, slot)) s->setEnabled(on);
 }
 
 void DrumEngine::setSlotMix(int target, int slot, float mix) {
-    if (Slot* s = slotFor(target, slot)) if (std::isfinite(mix)) s->mix.store(clampf(mix, 0.0f, 1.0f), std::memory_order_relaxed);
+    if (FxSlot* s = slotFor(target, slot)) s->setMix(mix);
 }
 
 void DrumEngine::setSlotParam(int target, int slot, int param, float value) {
     std::lock_guard<std::mutex> lock(control_);
-    Slot* s = slotFor(target, slot);
-    if (!s || !std::isfinite(value)) return;
-    const EffectInfo* info = chainEffect(s->ctlType.load());
-    if (!info || param < 0 || param >= (int)info->params.size()) return;
-    const auto& ps = info->params[(size_t)param];
-    s->params[param].store(clampf(value, ps.min, ps.max), std::memory_order_relaxed);
-    s->version.fetch_add(1, std::memory_order_release);
+    if (FxSlot* s = slotFor(target, slot)) s->setParam(param, value);
 }
 
 int DrumEngine::slotEffect(int target, int slot) const {
-    const Slot* s = slotFor(target, slot);
-    return s ? s->ctlType.load() : -1;
+    const FxSlot* s = slotFor(target, slot);
+    return s ? s->effect() : -1;
 }
 
 void DrumEngine::setGlobal(int id, float value) {
     if (id < 0 || id >= kGlobalCount || !std::isfinite(value)) return;
     globals_[id].store(clampf(value, globalMin(id), globalMax(id)), std::memory_order_relaxed);
-    if (id == kBpm) setDrumTempo(globals_[id].load());
 }
 
 float DrumEngine::global(int id) const {
@@ -427,57 +346,28 @@ float DrumEngine::padLevel(int pad) const {
 
 void DrumEngine::collect() {
     std::lock_guard<std::mutex> lock(control_);
-    int h = retHead_.load(std::memory_order_relaxed);
-    while (h != retTail_.load(std::memory_order_acquire)) {
-        const Retired r = retired_[h];
-        if (r.kind == kRetInstance) delete static_cast<Instance*>(r.p);
-        else delete static_cast<SampleData*>(r.p);
-        h = (h + 1) % kRetireCap;
-        retHead_.store(h, std::memory_order_release);
-    }
+    retire_.drain();
 }
 
 // ------------------------------------------------------------------------------------------------
 // audio thread
 
-void DrumEngine::retire(int kind, void* p) {
-    const int t = retTail_.load(std::memory_order_relaxed);
-    retired_[t] = {kind, p};
-    retTail_.store((t + 1) % kRetireCap, std::memory_order_release);
-}
-
 void DrumEngine::installPending() {
-    // Retire ring space is checked per object; anything that does not fit stays pending and is
-    // picked up on a later block (configEpoch is then re-checked because seenConfig_ stays old).
+    // Anything that does not fit in the retire ring stays pending and is installed on a later
+    // block (configEpoch is re-checked because seenConfig_ stays old).
     bool all = true;
-    auto freeSpace = [this] {
-        const int used = (retTail_.load(std::memory_order_relaxed) - retHead_.load(std::memory_order_acquire) + kRetireCap) % kRetireCap;
-        return kRetireCap - 1 - used;
-    };
-    auto inst = [&](Slot& s) {
-        if (!s.pending.load(std::memory_order_acquire)) return;
-        if (freeSpace() < 1) { all = false; return; }
-        Instance* p = s.pending.exchange(nullptr, std::memory_order_acq_rel);
-        if (!p) return;
-        if (s.cur) retire(kRetInstance, s.cur);
-        s.cur = p;
-        s.applied = 0;
-        s.wasOn = false;
-        s.wet.snap(0.0f);
-        const EffectInfo* info = chainEffect(p->type);
-        s.tailFx = info && info->hasTail;
-    };
+    auto inst = [&](FxSlot& s) { if (s.hasPending() && !s.install(retire_)) all = false; };
     for (auto& pd : pads_) for (auto& s : pd->slots) inst(*s);
     for (auto& s : groupSlots_) inst(*s);
     for (auto& s : masterSlots_) inst(*s);
     for (int k = 0; k < kSampleSlots; ++k) {
         if (!samplePending_[k].load(std::memory_order_acquire)) continue;
-        if (freeSpace() < 1) { all = false; continue; }
+        if (sampleCur_[k] && retire_.freeSpace() < 1) { all = false; continue; }
         SampleData* d = samplePending_[k].exchange(nullptr, std::memory_order_acq_rel);
         if (!d) continue;
         if (sampleCur_[k]) {
             for (auto& v : voices_) if (v.active() && v.sample() == sampleCur_[k]) v.kill();
-            retire(kRetSample, sampleCur_[k]);
+            retire_.push(sampleCur_[k], &deleteSample);
         }
         sampleCur_[k] = d;
     }
@@ -693,8 +583,7 @@ void DrumEngine::startHit(int pad, float vel, int offset, int recipe, bool fromF
     slot->owner = pad;
     slot->age = ++voiceAge_;
     p.triggers.fetch_add(1, std::memory_order_relaxed);
-    for (auto& s : p.slots)
-        if (s->cur && s->cur->fx && s->enabled.load(std::memory_order_relaxed) && chainEffectRetriggers(s->cur->type)) s->cur->fx->onActivate();
+    for (auto& s : p.slots) s->onHit();
     if (!fromFx) scheduleNoteFx(pad, vel, (double)offset, origin);
 }
 
@@ -878,55 +767,6 @@ void DrumEngine::fireStep(int step, int offset) {
     if (dens > 0.0f && rnd() < dens * 0.45f) randomPerc(offset, 0.35f + 0.5f * rnd());
 }
 
-void DrumEngine::runSlot(Slot& s, float* l, float* r, int n, bool& tail) {
-    Instance* inst = s.cur;
-    if (!inst || !inst->fx) return;
-    Effect* fx = inst->fx.get();
-    const bool on = s.enabled.load(std::memory_order_relaxed) && !bypass_.load(std::memory_order_relaxed);
-    if (on != s.wasOn) {
-        s.wasOn = on;
-        if (on) {
-            if (s.wet.value() <= 0.0f) fx->resetAll();
-            fx->onActivate();
-        } else {
-            fx->onRelease();
-        }
-    }
-    if (s.paramType.load(std::memory_order_acquire) == inst->type) {
-        const uint32_t v = s.version.load(std::memory_order_acquire);
-        if (v != s.applied) {
-            s.applied = v;
-            const EffectInfo* info = chainEffect(inst->type);
-            const int np = info ? (int)info->params.size() : 0;
-            for (int k = 0; k < np; ++k) fx->setParam(k, s.params[k].load(std::memory_order_relaxed));
-        }
-    }
-    s.wet.setTarget(on ? s.mix.load(std::memory_order_relaxed) : 0.0f);
-    if (!on && s.wet.settled() && s.wet.value() <= 0.0f) {
-        if (fx->wantsIdleInput()) fx->idle(l, r, n);
-        return;
-    }
-    float* dl = dryL_.data();
-    float* dr = dryR_.data();
-    std::copy(l, l + n, dl);
-    std::copy(r, r + n, dr);
-    fx->processBlock(l, r, n);
-    for (int i = 0; i < n; ++i) {
-        if (!std::isfinite(l[i]) || !std::isfinite(r[i])) {
-            fx->resetAll();
-            std::copy(dl, dl + n, l);
-            std::copy(dr, dr + n, r);
-            break;
-        }
-    }
-    for (int i = 0; i < n; ++i) {
-        const float w = s.wet.next();
-        l[i] = dl[i] + w * (l[i] - dl[i]);
-        r[i] = dr[i] + w * (r[i] - dr[i]);
-    }
-    if (on && s.tailFx) tail = true;
-}
-
 void DrumEngine::renderAdd(float* l, float* r, int n) {
     if (!prepared_) return;
     int off = 0;
@@ -939,7 +779,7 @@ void DrumEngine::renderAdd(float* l, float* r, int n) {
 
 void DrumEngine::processBlock(float* outL, float* outR, int n) {
     const float bpm = clampf(globals_[kBpm].load(std::memory_order_relaxed), 20.0f, 400.0f);
-    setDrumTempo(bpm);
+    const bool byp = bypass_.load(std::memory_order_relaxed);
     const double newLen = (double)sr_ * 60.0 / bpm / 4.0;
     if (newLen != stepLen_) {
         const double k = newLen / stepLen_;
@@ -973,21 +813,20 @@ void DrumEngine::processBlock(float* outL, float* outR, int n) {
     }
 
     // ---- events --------------------------------------------------------------------------
-    int h = ringHead_.load(std::memory_order_relaxed);
-    const int t = ringTail_.load(std::memory_order_acquire);
-    const int64_t nowNs = h != t ? clock_() : 0;
-    while (h != t) {
-        Event e = ring_[h];
-        h = (h + 1) % kEventCap;
-        ringHead_.store(h, std::memory_order_release);
-        // Hits and performance commands that waited too long (no stream, reconnecting, other source)
-        // are dropped. Releases and Stop always apply: they can only silence.
-        if ((e.kind == 0 || e.kind == 3) && nowNs - e.ns > kMaxEventAgeNs) {
-            stale_.fetch_add(1, std::memory_order_relaxed);
-            continue;
+    {
+        Event e;
+        int64_t nowNs = 0;
+        while (events_.pop(e)) {
+            if (nowNs == 0) nowNs = clock_();
+            // Hits and performance commands that waited too long (no stream, reconnecting, other source)
+            // are dropped. Releases and Stop always apply: they can only silence.
+            if ((e.kind == 0 || e.kind == 3) && nowNs - e.ns > kMaxEventAgeNs) {
+                stale_.fetch_add(1, std::memory_order_relaxed);
+                continue;
+            }
+            e.at = -1.0;  // live event
+            handleEvent(e, 0);
         }
-        e.at = -1.0;  // live event
-        handleEvent(e, 0);
     }
 
     const bool wantPlay = globals_[kPlaying].load(std::memory_order_relaxed) > 0.5f;
@@ -1091,7 +930,7 @@ void DrumEngine::processBlock(float* outL, float* outR, int n) {
         int still = 0;
         for (auto& v : voices_) if (v.active() && v.owner == i) { if (v.render(pl, pr, n)) ++still; }
         bool tail = false;
-        for (auto& s : p.slots) runSlot(*s, pl, pr, n, tail);
+        for (auto& s : p.slots) s->process(pl, pr, n, byp, bpm, dryL_.data(), dryR_.data(), tail);
         p.vol.setTarget(dbToGain(p.get(kVolume)));
         if (!p.active || p.snapGain) { p.vol.snap(dbToGain(p.get(kVolume))); p.panInit = false; p.snapGain = false; }  // new hit: no glide from stale values
         // equal-power pan (unity at centre), ramped across the block
@@ -1148,7 +987,7 @@ void DrumEngine::processBlock(float* outL, float* outR, int n) {
         for (int k = 0; k < n; ++k) inPk = std::max(inPk, std::max(std::fabs(gl[k]), std::fabs(gr[k])));
         if (inPk == 0.0f && grpQuiet_[g] > 3.0f) continue;
         bool tail = false;
-        for (int s = 0; s < kGroupSlots; ++s) runSlot(*groupSlots_[(size_t)(g * kGroupSlots + s)], gl, gr, n, tail);
+        for (int s = 0; s < kGroupSlots; ++s) groupSlots_[(size_t)(g * kGroupSlots + s)]->process(gl, gr, n, byp, bpm, dryL_.data(), dryR_.data(), tail);
         const bool mute = globals_[kGroupMute0 + g].load(std::memory_order_relaxed) > 0.5f;
         grpVol_[g].setTarget(mute ? 0.0f : dbToGain(globals_[kGroupVolume0 + g].load(std::memory_order_relaxed)));
         float outPk = 0.0f;
@@ -1195,7 +1034,7 @@ void DrumEngine::processBlock(float* outL, float* outR, int n) {
 
     // ---- master ---------------------------------------------------------------------------
     bool tail = false;
-    for (auto& s : masterSlots_) runSlot(*s, ml, mr, n, tail);
+    for (auto& s : masterSlots_) s->process(ml, mr, n, byp, bpm, dryL_.data(), dryR_.data(), tail);
     masterVol_.setTarget(dbToGain(globals_[kMasterVolume].load(std::memory_order_relaxed)));
     const float fadeStep = 1.0f / (0.03f * sr_);
     for (int k = 0; k < n; ++k) {
@@ -1213,7 +1052,7 @@ void DrumEngine::processBlock(float* outL, float* outR, int n) {
     if (stopFade_ == 0.0f) {
         // fully faded: clear every tail so the next hit starts clean
         for (auto& v : voices_) v.kill();
-        auto resetSlot = [](Slot& s) { if (s.cur && s.cur->fx) s.cur->fx->resetAll(); };
+        auto resetSlot = [](FxSlot& s) { s.resetFx(); };
         for (auto& p : pads_) { for (auto& s : p->slots) resetSlot(*s); p->active = false; p->meter = 0.0f; p->level.store(0.0f); }
         for (auto& s : groupSlots_) resetSlot(*s);
         for (auto& s : masterSlots_) resetSlot(*s);

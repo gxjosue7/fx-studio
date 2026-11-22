@@ -15,9 +15,7 @@
 
 namespace fx {
 
-// Drum tempo shared by tempo-synced effects (written by DrumEngine, read on the audio thread).
-void setDrumTempo(float bpm);
-float drumTempo();
+// Tempo-synced effects read their own tempo (Effect::setTempo), set by each host per block.
 
 // Effects defined in DrumEffects.cpp (not part of the 60-effect rack).
 const std::vector<EffectInfo>& drumOnlyEffects();

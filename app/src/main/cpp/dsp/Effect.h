@@ -74,6 +74,11 @@ public:
     // Crossfade time used when the effect is switched off (non-tail effects).
     virtual float releaseMs() const { return 25.0f; }
 
+    // Musical tempo for tempo-synced effects (beat repeat, drum delay, filter sweep...). Set by the
+    // host (drum engine, DJ deck/master) before processing; each instance has its own tempo.
+    void setTempo(float bpm) { if (std::isfinite(bpm) && bpm > 0.0f) tempo_ = clampf(bpm, 20.0f, 400.0f); }
+    float tempo() const { return tempo_; }
+
 protected:
     virtual void update() {}
     virtual void process(float* l, float* r, int n) = 0;
@@ -84,7 +89,10 @@ protected:
         else s.snap(v);
     }
 
+    float beatsToSamples(float beats) const { return beats * 60.0f / tempo_ * sr; }
+
     float sr = 48000.0f;
+    float tempo_ = 120.0f;
     int maxBlockSize = 1024;
     float p[kMaxParams] = {};
     bool dirty = true;

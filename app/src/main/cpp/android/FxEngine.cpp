@@ -166,10 +166,12 @@ void FxEngine::prepareForRate(float sr) {
         chainPrepared_ = true;
         pads_.prepare(sr_);
         drums_.prepare(sr_);
+        dj_.prepare(sr_);
         padsPrepared_ = true;
     } else if (!padsPrepared_) {
         pads_.prepare(sr_);
         drums_.prepare(sr_);
+        dj_.prepare(sr_);
         padsPrepared_ = true;
     }
 }
@@ -296,6 +298,10 @@ oboe::DataCallbackResult FxEngine::onAudioReady(oboe::AudioStream* stream, void*
             pads_.render(l, r, n, bypass, chain_.getGlobal(GlobalParam::GlobalIntensity));
             drums_.setBypass(bypass);
             drums_.renderAdd(l, r, n);  // drum pads + drum machine, mixed before the master stage
+        } else if (src == Source::Dj) {
+            std::fill(l, l + n, 0.0f);
+            std::fill(r, r + n, 0.0f);
+            dj_.renderAdd(l, r, n);  // two decks + DJ mixer, then the shared master stage
         } else if (src == Source::Test) {
             const int64_t before = test_.lastClickSample();
             test_.render(l, r, n);
@@ -320,7 +326,7 @@ oboe::DataCallbackResult FxEngine::onAudioReady(oboe::AudioStream* stream, void*
             }
         }
         first = false;
-        if (src == Source::Pads) chain_.processMaster(l, r, n);
+        if (src == Source::Pads || src == Source::Dj) chain_.processMaster(l, r, n);
         else chain_.process(l, r, n);
         // Measurement click (after the chain so effects never alter it).
         if (injectClick_.exchange(false, std::memory_order_acq_rel)) {

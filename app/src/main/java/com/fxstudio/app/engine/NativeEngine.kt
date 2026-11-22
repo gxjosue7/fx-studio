@@ -9,6 +9,7 @@ object NativeEngine {
     const val SOURCE_EXTERNAL = 1   // AudioPlaybackCapture frames pushed from Kotlin
     const val SOURCE_MIC = 2
     const val SOURCE_PADS = 3       // Independent Mode: FX Studio's own sources, no input/capture
+    const val SOURCE_DJ = 4         // DJ Mode: two decks + DJ mixer
 
     const val TEST_GROOVE = 0
     const val TEST_PINK = 1
@@ -91,4 +92,23 @@ object NativeEngine {
     external fun nativeDrumLoadSample(slot: Int, data: FloatArray, frames: Int, channels: Int, sampleRate: Float): Boolean
     external fun nativeDrumClearSample(slot: Int)
     external fun nativeDrumPoll(out: FloatArray)
+
+    // DJ Mode (DjEngine.h). Tracks: decoded PCM cache files, referenced by native handles.
+    external fun nativeDjTrackCreate(path: String, sampleRate: Float, capacityFrames: Long): Long
+    external fun nativeDjTrackOpen(path: String): Long
+    external fun nativeDjTrackAppend(handle: Long, data: ShortArray, frames: Int): Int
+    external fun nativeDjTrackFinish(handle: Long)
+    external fun nativeDjTrackFrames(handle: Long): Long
+    external fun nativeDjTrackRelease(handle: Long)
+    external fun nativeDjLoad(deck: Int, handle: Long)
+    external fun nativeDjSetParam(deck: Int, param: Int, value: Float)
+    external fun nativeDjSetGlobal(id: Int, value: Float)
+    external fun nativeDjCommand(deck: Int, cmd: Int, index: Int, value: Double)
+    external fun nativeDjSetFx(target: Int, slot: Int, effect: Int): Boolean
+    external fun nativeDjSetFxEnabled(target: Int, slot: Int, on: Boolean)
+    external fun nativeDjSetFxMix(target: Int, slot: Int, mix: Float)
+    external fun nativeDjSetFxParam(target: Int, slot: Int, param: Int, value: Float)
+    external fun nativeDjPauseAll()
+    external fun nativeDjCollect()
+    external fun nativeDjState(deck: Int, out: DoubleArray)
 }

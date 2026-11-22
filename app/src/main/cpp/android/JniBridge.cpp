@@ -265,3 +265,89 @@ FX_JNI(void, nativeDrumPoll)(JNIEnv* env, jobject, jfloatArray out) {
     const jsize n = std::min<jsize>(env->GetArrayLength(out), 6 + 3 * P);
     env->SetFloatArrayRegion(out, 0, n, tmp);
 }
+
+// ---------------------------------------------------------------- DJ Mode (two decks + DJ mixer)
+FX_JNI(jlong, nativeDjTrackCreate)(JNIEnv* env, jobject, jstring path, jfloat sampleRate, jlong capacityFrames) {
+    const char* p = env->GetStringUTFChars(path, nullptr);
+    fx::DjTrack* t = fx::DjTrack::create(p, sampleRate, capacityFrames);
+    env->ReleaseStringUTFChars(path, p);
+    return reinterpret_cast<jlong>(t);
+}
+
+FX_JNI(jlong, nativeDjTrackOpen)(JNIEnv* env, jobject, jstring path) {
+    const char* p = env->GetStringUTFChars(path, nullptr);
+    fx::DjTrack* t = fx::DjTrack::open(p);
+    env->ReleaseStringUTFChars(path, p);
+    return reinterpret_cast<jlong>(t);
+}
+
+// Appends interleaved stereo int16 frames (decoder thread). Returns frames written.
+FX_JNI(jint, nativeDjTrackAppend)(JNIEnv* env, jobject, jlong handle, jshortArray data, jint frames) {
+    auto* t = reinterpret_cast<fx::DjTrack*>(handle);
+    if (!t || frames <= 0 || env->GetArrayLength(data) < frames * 2) return 0;
+    jshort* p = static_cast<jshort*>(env->GetPrimitiveArrayCritical(data, nullptr));
+    if (!p) return 0;
+    const int n = t->append(reinterpret_cast<const int16_t*>(p), frames);
+    env->ReleasePrimitiveArrayCritical(data, p, JNI_ABORT);
+    return n;
+}
+
+FX_JNI(void, nativeDjTrackFinish)(JNIEnv*, jobject, jlong handle) {
+    if (auto* t = reinterpret_cast<fx::DjTrack*>(handle)) t->finish();
+}
+
+FX_JNI(jlong, nativeDjTrackFrames)(JNIEnv*, jobject, jlong handle) {
+    auto* t = reinterpret_cast<fx::DjTrack*>(handle);
+    return t ? (jlong)t->available() : 0;
+}
+
+// Drops the caller's reference (the deck keeps its own while the track is loaded).
+FX_JNI(void, nativeDjTrackRelease)(JNIEnv*, jobject, jlong handle) {
+    if (auto* t = reinterpret_cast<fx::DjTrack*>(handle)) t->release();
+}
+
+FX_JNI(void, nativeDjLoad)(JNIEnv*, jobject, jint deck, jlong handle) {
+    FxEngine::instance().dj().load(deck, reinterpret_cast<fx::DjTrack*>(handle));
+}
+
+FX_JNI(void, nativeDjSetParam)(JNIEnv*, jobject, jint deck, jint param, jfloat v) { FxEngine::instance().dj().setParam(deck, param, v); }
+
+FX_JNI(void, nativeDjSetGlobal)(JNIEnv*, jobject, jint id, jfloat v) { FxEngine::instance().dj().setGlobal(id, v); }
+
+FX_JNI(void, nativeDjCommand)(JNIEnv*, jobject, jint deck, jint cmd, jint index, jdouble value) {
+    FxEngine::instance().dj().command(deck, cmd, index, value);
+}
+
+FX_JNI(jboolean, nativeDjSetFx)(JNIEnv*, jobject, jint target, jint slot, jint effect) {
+    return FxEngine::instance().dj().setFx(target, slot, effect) ? JNI_TRUE : JNI_FALSE;
+}
+
+FX_JNI(void, nativeDjSetFxEnabled)(JNIEnv*, jobject, jint target, jint slot, jboolean on) {
+    FxEngine::instance().dj().setFxEnabled(target, slot, on == JNI_TRUE);
+}
+
+FX_JNI(void, nativeDjSetFxMix)(JNIEnv*, jobject, jint target, jint slot, jfloat mix) { FxEngine::instance().dj().setFxMix(target, slot, mix); }
+
+FX_JNI(void, nativeDjSetFxParam)(JNIEnv*, jobject, jint target, jint slot, jint param, jfloat v) {
+    FxEngine::instance().dj().setFxParam(target, slot, param, v);
+}
+
+FX_JNI(void, nativeDjPauseAll)(JNIEnv*, jobject) { FxEngine::instance().dj().pauseAll(); }
+
+FX_JNI(void, nativeDjCollect)(JNIEnv*, jobject) { FxEngine::instance().dj().collect(); }
+
+// out: [0] position s, [1] length s, [2] flags (1 loaded, 2 playing, 4 complete, 8 scratching,
+// 16 loop, 32 buffering), [3] cue s, [4] loop in, [5] loop out, [6] rate, [7] peak, [8] stamp ns,
+// [9] master peak, [10..17] hot cues (s, -1 empty)
+FX_JNI(void, nativeDjState)(JNIEnv* env, jobject, jint deck, jdoubleArray out) {
+    auto& dj = FxEngine::instance().dj();
+    const auto st = dj.deckState(deck);
+    double tmp[18];
+    tmp[0] = st.position; tmp[1] = st.length;
+    tmp[2] = (st.loaded ? 1 : 0) | (st.playing ? 2 : 0) | (st.complete ? 4 : 0) | (st.scratching ? 8 : 0) | (st.loopActive ? 16 : 0) | (st.buffering ? 32 : 0);
+    tmp[3] = st.cue; tmp[4] = st.loopIn; tmp[5] = st.loopOut; tmp[6] = st.rate; tmp[7] = st.peak; tmp[8] = (double)st.stampNs;
+    tmp[9] = dj.masterPeak();
+    for (int i = 0; i < 8; ++i) tmp[10 + i] = st.hotCues[i];
+    const jsize n = std::min<jsize>(env->GetArrayLength(out), 18);
+    env->SetDoubleArrayRegion(out, 0, n, tmp);
+}
