@@ -168,6 +168,16 @@ class UiScreenshotTest {
         shot("06-validacao-modo-b")
     }
 
+    @Config(qualifiers = "w393dp-h2400dp-xxhdpi")
+    @Test fun labModeD() {
+        val g = graph()
+        g.lab.newRun(com.fxstudio.app.validation.LabMode.D_DRUMS)
+        render(Tab.LAB, g)
+        compose.onNode(hasText("D")).performClick()
+        compose.waitForIdle()
+        shot("12-validacao-modo-d")
+    }
+
     @Test fun labMatrix() {
         render(Tab.LAB)
         compose.onNode(hasText("Matriz")).performClick()

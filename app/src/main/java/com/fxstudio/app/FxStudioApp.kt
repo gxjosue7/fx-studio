@@ -120,7 +120,6 @@ class AppGraph(
     val routes = RouteMonitor(app)
     val playback = PlaybackMonitor(app)
     val direct = DirectFxEngine(scope)
-    val lab = LabEngine(app, controller, direct, routes, playback)
     val drumCatalog: DrumCatalog = drumsOverride ?: if (nativeOk) DrumCatalog.parse(NativeEngine.nativeDrumCatalog()) else DrumCatalog.EMPTY
     private val drumStore = DrumStore(File(app.filesDir, "drums.json"), scope)
     val drums = DrumController(drumCatalog, catalog, drumBridgeOverride ?: NativeDrumBridge, drumStore.load(), drumStore::save,
@@ -128,6 +127,7 @@ class AppGraph(
     private val _drumPoll = MutableStateFlow(DrumPoll())
     /** Native drum engine snapshot (current step, pad levels, trigger counters). */
     val drumPoll: StateFlow<DrumPoll> = _drumPoll.asStateFlow()
+    val lab = LabEngine(app, controller, direct, routes, playback, drums) { uiVisible }
 
     private val _status = MutableStateFlow(EngineStatus())
     val status: StateFlow<EngineStatus> = _status.asStateFlow()

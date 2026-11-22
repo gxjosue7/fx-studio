@@ -26,6 +26,28 @@ object VerdictRules {
                 "sem interferir no Spotify (latência medida: ${r.steps["latency"]?.details?.get("mediana_ms") ?: "?"} ms).")
             else Verdict.FAIL to "NÃO FUNCIONAL: ${reasons.joinToString("; ")}."
         }
+        if (r.mode == LabMode.D_DRUMS) {
+            need(a["q_both"] == Answer.YES, "a música e a bateria não foram ouvidas juntas")
+            need(a["q_continuous"] == Answer.YES, "o Spotify pausou ou abaixou o volume")
+            need(a["q_realtime"] == Answer.YES, "os pads não soaram no momento do toque")
+            need(a["q_steady"] == Answer.YES, "o ritmo da Drum Machine não ficou estável")
+            need(a["q_bpm"] == Answer.YES, "a mudança de BPM não foi suave")
+            need(a["q_artifacts"] == Answer.NO, "houve estalos, cortes ou falhas")
+            need(a["q_ghost"] == Answer.NO, "um pad tocou sozinho")
+            need(a["q_background"] == Answer.YES, "a bateria parou em segundo plano")
+            need(a["q_persist"] == Answer.YES, "kit/padrão não persistiram após reabrir o app")
+            val lat = step("latency")
+            need(lat == Verdict.INFO || lat == Verdict.PASS, "a latência não foi medida")
+            need(step("drum_idle") == Verdict.PASS, "o teste 'nenhum pad toca sozinho' não passou")
+            need(step("drum_stress") == Verdict.PASS, "o teste de Drum Machine/efeitos/BPM não passou")
+            need(step("drum_background") == Verdict.PASS, "o segundo plano não foi verificado com sucesso")
+            need(step("route") == Verdict.PASS, "a mudança de rota não foi verificada com sucesso")
+            need(step("interruption") == Verdict.PASS, "a recuperação após interrupção não foi verificada")
+            need(step("persistence") == Verdict.PASS, "a persistência não foi comparada após reabrir o app")
+            return if (reasons.isEmpty()) Verdict.PASS to ("FUNCIONAL neste aparelho: Drum Pads e Drum Machine tocam junto com a música, " +
+                "sem disparos involuntários (latência medida: ${r.steps["latency"]?.details?.get("mediana_ms") ?: "?"} ms).")
+            else Verdict.FAIL to "NÃO FUNCIONAL: ${reasons.joinToString("; ")}."
+        }
         need(a["q_continuous"] == Answer.YES, "a música do Spotify foi interrompida")
         need(a["q_audible"] == Answer.YES, "os efeitos não foram claramente audíveis na JBL")
         need(a["q_realtime"] == Answer.YES, "ligar/desligar não respondeu em tempo real")
@@ -46,7 +68,7 @@ object VerdictRules {
                     "Latência extra: ${r.steps["latency"]?.details?.get("mediana_ms") ?: "?"} ms."
                 else Verdict.FAIL to "NÃO FUNCIONAL: ${reasons.joinToString("; ")}."
             }
-            LabMode.I_INDEPENDENT -> Verdict.INFO to "-"
+            LabMode.I_INDEPENDENT, LabMode.D_DRUMS -> Verdict.INFO to "-"
             LabMode.C_DIRECT -> {
                 val viaSession = step("session") == Verdict.PASS && step("attach") == Verdict.PASS && step("effect_audible") == Verdict.PASS
                 val viaGlobal = step("global0") == Verdict.PASS

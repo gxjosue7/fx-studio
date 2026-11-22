@@ -10,6 +10,28 @@ Testes **reproduzíveis**, feitos dentro do app (aba **Validação**). Cada modo
 4. Celular a ~30 cm da JBL, ambiente silencioso, sem falar durante as medições (elas usam o microfone).
 5. No FX Studio, conceda **Microfone** e **Notificações** quando solicitado.
 
+## Modo I — Modo Independente (FX Pads)
+
+1. Aba **Efeitos** → **MODO INDEPENDENTE** → **ATIVAR MESA**. Dê play no Spotify.
+2. **Validação → I → INICIAR NOVO TESTE**: *Preparação*, *Latência*, *Vários pads*, *Mudança de rota* (troque a saída durante os 40 s), *Escuta guiada*.
+3. Questionário → salvar/compartilhar.
+
+## Modo D — Drums (Drum Pads e Drum Machine)
+
+1. **Efeitos › Modo Independente › DRUM PADS › ATIVAR**. Escolha um kit com bumbo, caixa e chimbal (ex.: Trap ou Rock). Dê play no Spotify.
+2. **Validação → D → INICIAR NOVO TESTE** e execute em ordem:
+   - *Preparação* e *Latência* (microfone perto da JBL).
+   - *Nenhum pad toca sozinho*: **não toque em nada** por 20 s. Deve dar **0 batidas**; se algo disparar, o relatório diz qual pad, se havia Repeat ativo e o valor do Random Percussion.
+   - *Drum Machine + efeitos + mudança de BPM*: 30 s a 140 → 90 → 170 BPM; mede precisão do andamento (aprovado entre 95% e 105%), CPU do callback (< 80%), XRuns e eventos perdidos. Seu padrão é restaurado.
+   - *Segundo plano*: ao executar, saia do app (Início) ou bloqueie a tela por ~20 s e volte. Conta os passos tocados com o app oculto.
+   - *Mudança de rota*: durante 40 s, desligue e religue o Bluetooth da JBL.
+   - *Recuperação após interrupção*: durante 40 s, toque um vídeo em outro app, receba uma notificação ou ligação.
+   - *Persistência*: execute, feche o FX Studio (remova dos recentes), reabra e execute de novo; as assinaturas devem ser iguais.
+   - *Escuta guiada*: toque bumbo, caixa, chimbal fechado/aberto, palmas, prato, tom e o Drum Fill.
+3. Questionário (9 perguntas, incluindo "algum pad tocou sozinho?") → salvar/compartilhar.
+
+O Modo D só é aprovado com **todas** as medições aprovadas e todas as respostas boas. Spotify + Bluetooth só pode ser considerado validado depois deste teste no aparelho.
+
 ## Modo A — Captura paralela
 
 1. Aba **Efeitos** → fonte **Captura** → saída **Paralela** → **INICIAR CAPTURA** → autorize ("tela inteira").
@@ -49,6 +71,8 @@ Testes **reproduzíveis**, feitos dentro do app (aba **Validação**). Cada modo
 
 | Data | Spotify (versão) | HyperOS (build) | Modo | Veredito do app | Latência (ms) | Defasagem da cópia (ms) | Observações |
 |---|---|---|---|---|---|---|---|
+| | | | I | | | — | |
+| | | | D | | | — | |
 | | | | A | | | | |
 | | | | B | | | | |
 | | | | C | | | | |

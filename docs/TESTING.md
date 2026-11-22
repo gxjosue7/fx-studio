@@ -2,14 +2,40 @@
 
 | Camada | Onde roda | Status | Resultado |
 |---|---|---|---|
-| Suíte DSP C++ (`native-tests/`) | Host Linux x86-64 | ✅ executada | **3218 verificações, 0 falhas** |
-| Testes JVM de estado/presets/regras (`app/src/test`) | JVM | ✅ executados | **18/18 aprovados** |
-| Renderização da UI com Robolectric (gráficos nativos) | JVM | ✅ executados | **8/8 telas renderizadas**, screenshots em `docs/screenshots/` |
-| Compilação do APK debug e release (R8) | Gradle | ✅ | ambos gerados e verificados (assinatura v2, alinhamento 16 KB, símbolos JNI = 20/20) |
-| Testes instrumentados (`app/src/androidTest`) | **Aparelho** | ⏳ pendente | compilam; precisam do Redmi via USB (`./gradlew connectedDebugAndroidTest`) |
-| Validação dos 3 modos com Spotify + JBL | **Aparelho + JBL** | ⏳ pendente | protocolo em `VALIDACAO_REDMI.md` (aba Validação do app) |
+| Suíte DSP C++ (`native-tests/`): 60 efeitos, pads, 45 instrumentos, Drum Machine, Drum FX, disparos involuntários | Host Linux x86-64 | ✅ executada | **4560 verificações, 0 falhas** |
+| Testes JVM de estado/presets/regras/Drums (`app/src/test`) | JVM | ✅ executados | **75/75 aprovados** |
+| Renderização da UI com Robolectric (gráficos nativos), incluindo gestos | JVM | ✅ executados | telas renderizadas em `app/build/screenshots/` |
+| Compilação do APK debug (NDK, 3 ABIs) | Gradle | ✅ | gerado; 20 funções JNI de Drums exportadas |
+| Testes instrumentados (`app/src/androidTest`) | **Aparelho** | ⏳ pendente | compilam; precisam do Redmi via USB |
+| Modos I e D (Modo Independente / Drums) com Spotify + JBL | **Aparelho + JBL** | ⏳ pendente | protocolo em `VALIDACAO_REDMI.md` (aba Validação › I e D) |
+| Modos A/B/C (processar o áudio do Spotify) | **Aparelho + JBL** | ⏳ pendente | idem |
 
 Não há emulador neste ambiente (sem KVM). Nenhum resultado de aparelho foi simulado.
+
+## Drums: os 14 testes obrigatórios
+
+| # | Teste | Automatizado (host/JVM) | Depende do Redmi + Spotify + JBL |
+|---|---|---|---|
+| 1 | Disparo individual dos pads | ✅ 45 instrumentos × One-shot/Gate: uma batida por toque (uma frase nos fills/rolos), nada depois; parâmetros de pad medidos | escuta guiada (Lab D) |
+| 2 | Disparo simultâneo | ✅ 40 pads ao mesmo tempo: saída finita, pool de 32 vozes respeitado | Lab D › Drum Machine + efeitos |
+| 3 | Alternância rápida | ✅ 200 toques a 1,3 ms; 3 s de controle concorrente (troca de efeitos, samples, BPM) sem NaN | percepção de estalos (questionário) |
+| 4 | Sequenciador contínuo | ✅ precisão de amostra (≤ 3 amostras) a 44,1/48/96 kHz; swing, 32 passos, loop off, mute/solo, gravação quantizada | Lab D › 30 s com precisão do andamento medida |
+| 5 | Mudança de BPM tocando | ✅ 120→150 BPM: semicolcheia = 4800 amostras exatas | Lab D › 140 → 90 → 170 BPM |
+| 6 | Efeitos simultâneos | ✅ 14 novos Drum FX × 3 taxas + extremos; compressor, limiter, transient, gate, clippers, beat repeat, delay e pitch medidos; troca dos 74 efeitos com o pad soando | Lab D › kit com efeitos |
+| 7 | Bypass e All Off | ✅ slot desligado = bit-exato ao seco; intensidade 0 = seco; FX OFF desliga tudo e mantém ajustes; PARAR silencia em < 40 ms | questionário |
+| 8 | Persistência | ✅ ida e volta JSON/arquivo, reinício do controlador, arquivo corrompido → fábrica, presets intactos | Lab D › assinatura antes/depois de reabrir o app |
+| 9 | Rota Bluetooth | — (só no aparelho) | Lab D › troca de rota com a Drum Machine tocando |
+| 10 | Com o Spotify | — | Lab D › questionário + latência medida |
+| 11 | Segundo plano | — | Lab D › passos contados com o app oculto |
+| 12 | CPU e memória | ✅ kit pesado ~11–14× tempo real no host; 32 vozes ~9–11× | Lab D (CPU do callback) e aba Motor (memória nativa) |
+| 13 | Sem estalos | ✅ sem NaN/Inf, limitador, fades de choke/gate/stop | escuta (Lab D) |
+| 14 | Recuperação após interrupção | ✅ fila de eventos esvaziada ao reabrir; toques atrasados descartados | Lab D › interrupção por 40 s |
+
+Testes específicos contra **disparos involuntários** (bug relatado no Redmi):
+
+- Nativos (`drums: no involuntary triggers`): 60 s ociosos com os 45 instrumentos = 0 batidas; edições de parâmetros, efeitos, globais e padrão sem PLAY = 0; Random Percussion parada = 0; Repeat após troca de som/modo = 0; `resetPadStates` para Retrigger segurado; toques enfileirados há 3 s descartados (fila esvaziada no `prepare`); STOP cancela ecos da sequência; rolo cancelado ao trocar o som. Com o código anterior, 12 desses checks falhavam (35, 24, 24, 16, 20, 8 e 15 batidas indevidas).
+- Compose (`DrumInvoluntaryTriggerTest`): entrar nas seções, trocar de aba e carregar os 13 kits e 13 padrões não chama trigger/perform/play; rolar a tela sobre os sliders não altera Random Percussion/BPM/swing/humanize (antes: Random Percussion ia a 51%); a grade de pads não se move sob o dedo (antes: 348 px); arraste horizontal continua movendo o slider; pad em Retrigger segurado recebe release ao sair da tela.
+- No aparelho: Lab D › *Nenhum pad toca sozinho* (20 s sem interação devem dar 0 batidas, listando pad, Repeat ativo e Random Percussion) e a pergunta 7 do questionário.
 
 ## Suíte DSP (host)
 
@@ -52,4 +78,7 @@ Cobertura:
 
 - `FxStateTests`: catálogo real (do C++), parâmetros exigidos pela especificação, mapeamento log/linear, 10 presets de fábrica válidos, Toggle/Hold independentes, Hold nunca restaurado "pressionado", clamp e reset de parâmetros, ordem da cadeia, bypass/ALL OFF, aplicar/capturar preset, CRUD de presets com persistência, curvas do Modo Direto, regras da matriz.
 - `LabVerdictTests`: só aprova com evidência medida + escuta; captura aberta não basta; Modo A no máximo PARCIAL; Modo C aceita sessão ou global 0; questionário incompleto = inconclusivo.
-- `UiScreenshotTest`: renderiza Rack, Rack completo, parâmetros (Echo, Auto Filter), Presets, Direto, Validação (Modo B) e Matriz.
+- `UiScreenshotTest`: renderiza Modo Independente, pads, Rack, parâmetros, Presets, Direto, Validação (B e D), Matriz, Drum Pads (14 e 45 pads com a Drum Machine tocando), Drum Machine, Kits e configuração de pad.
+- `PadTests`: pads do Modo Independente, notificação refletindo o estado real (inclui Drum Machine).
+- `DrumTests`: catálogo nativo (45 sons, 14 Drum FX), kits de fábrica válidos e distintos, ritmos resolvidos em todos os kits, sincronização por diferença com o motor, CRUD de kits/pads/padrões, gravação puxada do motor, persistência, samples (WAV 8/16/24/32-bit float), reset de Repeat ao mudar o layout, migração do Random Percussion.
+- `DrumInvoluntaryTriggerTest`: guardas de UI contra disparos involuntários (acima).

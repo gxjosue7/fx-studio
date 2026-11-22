@@ -2,10 +2,12 @@
 
 ```
 ┌──────────────────────────── Kotlin / Jetpack Compose ────────────────────────────┐
-│ UI (ui/*)  Rack · Presets · Direto · Validação                                     │
+│ UI (ui/*)  Modo Independente (FX Pads · Drum Pads · Drum Machine · Kits) ·        │
+│            Processar (Rack) · Presets · Direto · Validação (I, D, A, B, C)         │
 │     │                                                                              │
-│ FxController (state/) ── estado único: efeitos, ordem, globais, favoritos,         │
-│     │                    Toggle/Hold; persiste em JSON (StateStore)                │
+│ FxController (state/) ── efeitos, ordem, globais, favoritos, Toggle/Hold, pads     │
+│ DrumController (state/) ── kits, pads, cadeias, padrões, BPM; envia ao motor só o  │
+│     │                      que mudou; persiste em drums.json (DrumStore)            │
 │     │ EngineBridge (interface; FakeBridge nos testes)                              │
 │     ▼                                                                              │
 │ NativeEngine (JNI) ───────────────────────────────────────────────┐               │
@@ -26,6 +28,16 @@
 │       Hilbert, FFT, ADAA) · effects/*.cpp (60 efeitos) · Analysis (lab)              │
 └────────────────────────────────────────────────────────────────────────────────────┘
 ```
+
+## Modo Independente e Drums
+
+`Source::Pads`: no callback, `PadBank` (FX Pads: fontes procedurais + um efeito por pad) e `DrumEngine` somam na saída, que passa por `FxChain::processMaster` (volume, limitador, medidores). Não há captura, foco de áudio nem MediaSession: o Android mixa o FX Studio com o Spotify na mesma saída.
+
+`DrumEngine` (blocos de até 256 amostras): vozes (pool de 32, polifonia por pad, choke) → buffer do pad → cadeia do pad (3 slots) → volume/pan → barramento do grupo (7, 2 slots) → master dos Drums (4 slots) + envios de reverb/delay (no BPM) → saída.
+- **Eventos** (toque, release, stop, performance) entram por um anel lock-free (produtores serializados por um mutex que a thread de áudio nunca toma), com **carimbo de tempo**: toques com mais de 250 ms ao serem lidos são descartados, para nunca soarem atrasados. A fila é esvaziada a cada `prepare()`.
+- **Agendador** na thread de áudio, com offset de amostra: passos do sequenciador, swing, humanização, rolos, fills, efeitos rítmicos e Repeat. Cada evento tem **origem** (toque, sequência, performance): o STOP da sequência cancela o que ela agendou. Trocar o som ou o modo de um pad cancela seu Repeat e seus eventos pendentes; `resetPadStates` faz isso para todos quando o layout do kit muda.
+- **Instâncias de efeito e samples** são criadas fora da thread de áudio e entregues por ponteiros atômicos; as substituídas voltam por um anel de descarte e são liberadas por `collect()`. O callback não aloca, não libera e não trava.
+- Detalhes funcionais em [`DRUMS.md`](DRUMS.md).
 
 ## Princípios do motor em tempo real
 

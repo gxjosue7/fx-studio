@@ -63,4 +63,33 @@ class LabVerdictTests {
         val r = LabRun(LabMode.C_DIRECT, 0, steps = steps("session" to Verdict.PASS), answers = mapOf("q_continuous" to Answer.YES))
         assertEquals(Verdict.INFO, verdict(r).first)
     }
+
+    // ---------------------------------------------------------------- mode D (Drums)
+    private val drumSteps = listOf("latency", "drum_idle", "drum_stress", "drum_background", "route", "interruption", "persistence")
+
+    private fun drumRun(answer: (String) -> Answer = { id -> LabProtocol.drumQuestions.first { it.id == id }.goodAnswer },
+                        verdicts: Map<String, Verdict> = drumSteps.associateWith { if (it == "latency") Verdict.INFO else Verdict.PASS }) =
+        LabRun(LabMode.D_DRUMS, 0, steps = verdicts.mapValues { (id, v) -> StepResult(id, v, "") },
+            answers = LabProtocol.drumQuestions.associate { it.id to answer(it.id) })
+
+    @Test fun modeDHasDeviceStepsForEveryPhysicalRequirement() {
+        val ids = LabProtocol.steps(LabMode.D_DRUMS).map { it.id }
+        assertTrue(ids.containsAll(listOf("prep", "latency", "drum_idle", "drum_stress", "drum_background", "route", "interruption", "persistence", "guided")))
+        assertTrue(LabProtocol.questionsFor(LabMode.D_DRUMS).any { it.id == "q_ghost" && it.goodAnswer == Answer.NO })
+        assertEquals(9, LabProtocol.drumQuestions.size)
+    }
+
+    @Test fun modeDPassesOnlyWithAllMeasurementsAndAnswers() {
+        assertEquals(Verdict.PASS, verdict(drumRun()).first)
+        // any pad firing by itself fails the mode, whatever the rest says
+        assertEquals(Verdict.FAIL, verdict(drumRun(answer = { id -> if (id == "q_ghost") Answer.YES else LabProtocol.drumQuestions.first { it.id == id }.goodAnswer })).first)
+        val idleFail = drumRun(verdicts = drumSteps.associateWith { if (it == "drum_idle") Verdict.FAIL else Verdict.PASS })
+        assertEquals(Verdict.FAIL, verdict(idleFail).first)
+        // persistence recorded but never compared after reopening the app is not enough
+        val notReopened = drumRun(verdicts = drumSteps.associateWith { if (it == "persistence") Verdict.INFO else Verdict.PASS })
+        assertEquals(Verdict.FAIL, verdict(notReopened).first)
+        // unanswered questionnaire = incomplete
+        val partial = drumRun().let { it.copy(answers = it.answers - "q_background") }
+        assertEquals(Verdict.INFO, verdict(partial).first)
+    }
 }

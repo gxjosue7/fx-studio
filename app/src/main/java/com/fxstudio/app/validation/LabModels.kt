@@ -8,6 +8,10 @@ enum class LabMode(val code: String, val title: String, val summary: String) {
         "I", "Modo Independente",
         "O FX Studio toca os próprios sons (pads) por cima de qualquer música, sem captura e sem tocar no Spotify.",
     ),
+    D_DRUMS(
+        "D", "Drums",
+        "Drum Pads e Drum Machine do FX Studio tocando junto com a música (Spotify), pela mesma saída, sem captura.",
+    ),
     A_PARALLEL(
         "A", "Captura paralela",
         "O Spotify continua tocando o original; o FX Studio captura uma cópia e toca SOMENTE o que o efeito acrescenta (ecos, reverb).",
@@ -82,11 +86,28 @@ object LabProtocol {
         LabQuestion("q_notification", "6. A notificação do FX Studio apareceu, mostrou o estado, sumiu ao parar, e os controles do Spotify funcionaram?", Answer.YES),
     )
 
-    fun questionsFor(mode: LabMode): List<LabQuestion> = if (mode == LabMode.I_INDEPENDENT) independentQuestions else questions
+    val drumQuestions = listOf(
+        LabQuestion("q_both", "1. Você ouviu a música do Spotify E a bateria do FX Studio juntas, na JBL?", Answer.YES),
+        LabQuestion("q_continuous", "2. O Spotify continuou tocando sem pausar nem abaixar o volume?", Answer.YES),
+        LabQuestion("q_realtime", "3. Os Drum Pads soaram no momento do toque (sem atraso incômodo)?", Answer.YES),
+        LabQuestion("q_steady", "4. A Drum Machine manteve o ritmo estável (sem acelerar, atrasar ou falhar)?", Answer.YES),
+        LabQuestion("q_bpm", "5. Mudar o BPM com a Drum Machine tocando foi suave, sem cortes?", Answer.YES),
+        LabQuestion("q_artifacts", "6. Houve estalos, cortes ou falhas com vários pads e efeitos ao mesmo tempo?", Answer.NO),
+        LabQuestion("q_ghost", "7. Algum pad tocou sozinho, sem você tocar nele nem dar PLAY?", Answer.NO),
+        LabQuestion("q_background", "8. Com o FX Studio em segundo plano ou a tela bloqueada, a bateria continuou?", Answer.YES),
+        LabQuestion("q_persist", "9. Depois de fechar e reabrir o app, kit, pads, padrão e BPM estavam como você deixou?", Answer.YES),
+    )
+
+    fun questionsFor(mode: LabMode): List<LabQuestion> = when (mode) {
+        LabMode.I_INDEPENDENT -> independentQuestions
+        LabMode.D_DRUMS -> drumQuestions
+        else -> questions
+    }
 
     /** Effects played in the guided listening step of each mode (the most relevant per mode). */
     fun guidedEffects(mode: LabMode): List<String> = when (mode) {
         LabMode.I_INDEPENDENT -> listOf("src:explosion", "src:airhorn", "echo", "hall_reverb", "scratch", "glitch")
+        LabMode.D_DRUMS -> listOf("drum:kick", "drum:snare", "drum:hh", "drum:oh", "drum:clap", "drum:crash", "drum:tom1", "perf:fill")
         LabMode.A_PARALLEL -> listOf("echo", "hall_reverb", "ping_pong", "tape_delay", "shimmer_reverb")
         LabMode.B_REPLACE -> listOf("flanger", "phaser", "low_pass", "distortion", "pitch_shifter", "tape_stop")
         LabMode.C_DIRECT -> listOf("d_lowpass", "d_highpass", "d_reverb", "d_tremolo", "d_autopan", "d_autofilter")
@@ -111,6 +132,32 @@ object LabProtocol {
             LabStep("route", "Mudança de rota",
                 "Ao executar, um drone toca por 40 s. Durante esse tempo, troque a saída (desligue o Bluetooth da JBL e religue, " +
                     "ou mude no seletor de saída). Mede se o motor acompanha a nova rota e se recupera.", automatic = true),
+            LabStep("guided", "Escuta guiada", "Toque cada pad com o Spotify tocando e marque o que ouviu na JBL.", automatic = false),
+        )
+        LabMode.D_DRUMS -> listOf(
+            LabStep("prep", "Preparação",
+                "Conecte a JBL (alto-falante). Toque música no Spotify. No FX Studio: Efeitos › Modo Independente › DRUM PADS › ATIVAR. " +
+                    "Escolha um kit com bumbo, caixa e chimbal (ex.: Trap ou Rock). Celular a ~30 cm da JBL.", automatic = true),
+            LabStep("latency", "Latência app → JBL (microfone)",
+                "Emite 5 cliques pela saída do FX Studio e mede quando chegam ao microfone (inclui o Bluetooth).", automatic = true, needsMic = true),
+            LabStep("drum_idle", "Nenhum pad toca sozinho",
+                "NÃO toque em nada por 20 s. Com a mesa ativa e a Drum Machine parada, nenhum pad pode disparar. " +
+                    "Lista qualquer pad que disparar, Repeat ativo e Random Percussion ligada.", automatic = true),
+            LabStep("drum_stress", "Drum Machine + efeitos + mudança de BPM",
+                "Toca por 30 s um padrão denso com até 16 pads e os efeitos do kit: 140 BPM, depois 90 e 170 BPM sem parar. " +
+                    "Mede a precisão do andamento, CPU, falhas de buffer e eventos perdidos. Seu padrão é restaurado no fim.", automatic = true),
+            LabStep("drum_background", "Segundo plano",
+                "Ao executar, a Drum Machine começa a tocar. Em até 5 s saia do FX Studio (botão Início) ou bloqueie a tela, " +
+                    "espere ~20 s e volte. Mede se o sequenciador continuou tocando sem a tela.", automatic = true),
+            LabStep("route", "Mudança de rota com a Drum Machine tocando",
+                "Durante 40 s a Drum Machine toca. Desligue e religue o Bluetooth da JBL (ou troque a saída). Mede se o motor acompanha e se recupera.",
+                automatic = true),
+            LabStep("interruption", "Recuperação após interrupção",
+                "Durante 40 s a Drum Machine toca. Provoque uma interrupção: toque um vídeo em outro app por alguns segundos, " +
+                    "receba uma notificação ou ligação. Mede se o áudio e o sequenciador seguem/voltam sozinhos.", automatic = true),
+            LabStep("persistence", "Persistência de kits e padrões",
+                "1ª execução: registra a assinatura do kit, pads, padrão e BPM. Depois feche o FX Studio (remova dos recentes), " +
+                    "reabra e execute de novo: os dois registros precisam ser iguais.", automatic = true),
             LabStep("guided", "Escuta guiada", "Toque cada pad com o Spotify tocando e marque o que ouviu na JBL.", automatic = false),
         )
         LabMode.A_PARALLEL -> listOf(

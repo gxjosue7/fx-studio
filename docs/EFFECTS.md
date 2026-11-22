@@ -1,5 +1,7 @@
 # Biblioteca de efeitos (60)
 
+Os 60 efeitos abaixo também funcionam no **Modo Independente** (como FX Pads e nas cadeias dos Drum Pads). A biblioteca de **Drum FX** (14 efeitos novos + 8 reaproveitados) está em [`DRUMS.md`](DRUMS.md).
+
 Gerado a partir do catálogo nativo (`EffectRegistry.cpp` → `catalog.json`). Colunas A/B/C = compatibilidade teórica com os modos de integração (ver `SPOTIFY_COMPATIBILITY.md`); ✅ compatível · ◐ parcial (equivalente da plataforma) · — incompatível.
 
 

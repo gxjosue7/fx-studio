@@ -424,6 +424,13 @@ class DrumController(
     }
 
     fun clearPattern() = edit { it.copy(pattern = it.pattern.copy(tracks = emptyMap())) }
+
+    /** Replaces the working pattern tracks (Validation Lab test patterns). */
+    fun setPatternTracks(tracks: Map<String, List<Int>>) = edit { it.copy(pattern = it.pattern.copy(tracks = tracks)) }
+
+    /** Whole Drums state, to be put back with [restore] (the Lab restores the user's pattern/BPM). */
+    fun snapshot(): DrumState = _state.value
+    fun restore(s: DrumState) = edit { s }
     fun clearTrack(padId: String) = edit { it.copy(pattern = it.pattern.copy(tracks = it.pattern.tracks - padId)) }
 
     fun setSeq(f: (SequencerSettings) -> SequencerSettings) = edit { s ->

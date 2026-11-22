@@ -67,7 +67,7 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
-private enum class LabTab(val label: String) { I("I"), A("A"), B("B"), C("C"), MATRIX("Matriz"), ENGINE("Motor") }
+private enum class LabTab(val label: String) { I("I"), D("D"), A("A"), B("B"), C("C"), MATRIX("Matriz"), ENGINE("Motor") }
 
 fun verdictColor(v: Verdict?): Color = when (v) {
     Verdict.PASS -> Fx.Green
@@ -94,6 +94,7 @@ fun LabScreen(graph: AppGraph, actions: UiActions) {
         }
         when (tab) {
             LabTab.I -> ModeLab(graph, actions, LabMode.I_INDEPENDENT)
+            LabTab.D -> ModeLab(graph, actions, LabMode.D_DRUMS)
             LabTab.A -> ModeLab(graph, actions, LabMode.A_PARALLEL)
             LabTab.B -> ModeLab(graph, actions, LabMode.B_REPLACE)
             LabTab.C -> ModeLab(graph, actions, LabMode.C_DIRECT)
@@ -125,7 +126,7 @@ private fun ModeLab(graph: AppGraph, actions: UiActions, mode: LabMode) {
                     Spacer(Modifier.height(4.dp))
                     Text(mode.summary, color = Fx.TextDim, style = MaterialTheme.typography.bodySmall)
                     Spacer(Modifier.height(8.dp))
-                    if (mode == LabMode.I_INDEPENDENT) {
+                    if (mode == LabMode.I_INDEPENDENT || mode == LabMode.D_DRUMS) {
                         val on = runtime.running && runtime.source == com.fxstudio.app.audio.SourceKind.PADS
                         StatusChip(if (on) "Mesa independente ativa" else "Mesa inativa — ative em Efeitos › Modo Independente",
                             if (on) Fx.Green else Fx.Amber)
@@ -174,7 +175,26 @@ private fun ModeLab(graph: AppGraph, actions: UiActions, mode: LabMode) {
                             }
                         } else if (step.id == "guided") {
                             Spacer(Modifier.height(8.dp))
-                            LabProtocol.guidedEffects(mode).forEach { id ->
+                            if (mode == LabMode.D_DRUMS) LabProtocol.guidedEffects(mode).forEach { id ->
+                                val padIdx = lab.drumGuidedPad(id)
+                                val available = id.startsWith("perf:") || padIdx >= 0
+                                Column(Modifier.padding(vertical = 4.dp)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text(lab.drumGuidedLabel(id), color = if (available) Fx.Text else Fx.TextFaint, modifier = Modifier.weight(1f),
+                                            fontWeight = FontWeight.SemiBold)
+                                        if (available) GlowButton("TOCAR", false, Fx.Cyan) {
+                                            ensurePadsEngine(actions)
+                                            if (id == "perf:fill") graph.drums.perform(com.fxstudio.app.engine.DrumCatalog.PERF_FILL)
+                                            else graph.drums.trigger(padIdx, 1f)
+                                        }
+                                    }
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Heard.entries.forEach { h ->
+                                            GlowButton(h.label, current.heard[id] == h, if (h == Heard.HEARD) Fx.Green else Fx.Amber) { lab.heard(id, h) }
+                                        }
+                                    }
+                                }
+                            } else LabProtocol.guidedEffects(mode).forEach { id ->
                                 val name = when {
                                     mode == LabMode.I_INDEPENDENT -> graph.controller.padDisplayName(id)
                                     else -> graph.controller.def(id)?.name ?: LabEngine.directLabel(id)

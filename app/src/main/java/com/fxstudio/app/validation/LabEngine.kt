@@ -43,6 +43,8 @@ class LabEngine(
     private val direct: DirectFxEngine,
     private val routes: RouteMonitor,
     private val playback: PlaybackMonitor,
+    private val drums: com.fxstudio.app.state.DrumController? = null,
+    private val uiVisible: () -> Boolean = { true },
 ) {
     private val mic = MicRecorder(context)
     private val sr = 48000
@@ -67,14 +69,19 @@ class LabEngine(
                 "control" -> captureSignal(r.mode, control = true)
                 "capture_signal" -> captureSignal(r.mode)
                 "multi_pads" -> multiPads()
-                "route" -> routeStep()
+                "route" -> routeStep(useDrums = r.mode == LabMode.D_DRUMS)
+                "drum_idle" -> drumIdle()
+                "drum_stress" -> drumStress()
+                "drum_background" -> drumBackground()
+                "interruption" -> interruption()
+                "persistence" -> persistence()
                 "duplication" -> duplication(r.mode)
                 "latency" -> latency()
                 "effect_audible" -> when (r.mode) {
                     LabMode.A_PARALLEL -> echoAudibleParallel(r)
                     LabMode.B_REPLACE -> lowpassAudible("Low Pass do FX Studio na cópia", { on -> nativeLowpass(on) })
                     LabMode.C_DIRECT -> directLowpass("sessão do Spotify")
-                    LabMode.I_INDEPENDENT -> StepResult(stepId, Verdict.SKIPPED, "Não se aplica")
+                    LabMode.I_INDEPENDENT, LabMode.D_DRUMS -> StepResult(stepId, Verdict.SKIPPED, "Não se aplica")
                 }
                 "session" -> sessionStep()
                 "attach" -> attachStep()
@@ -111,7 +118,7 @@ class LabEngine(
         if (spotify == null) problems += "Spotify oficial não encontrado"
         if (!pb.musicActive) problems += "nenhuma mídia tocando no momento"
         when (mode) {
-            LabMode.I_INDEPENDENT ->
+            LabMode.I_INDEPENDENT, LabMode.D_DRUMS ->
                 if (!running.running || running.source != com.fxstudio.app.audio.SourceKind.PADS) problems += "mesa independente não está ativa (ATIVAR MESA)"
             LabMode.C_DIRECT -> Unit
             else -> if (AudioRuntime.capture == null) problems += "captura não está ativa (toque em Iniciar captura)"
@@ -120,6 +127,11 @@ class LabEngine(
             LabMode.A_PARALLEL -> fx.updateGlobals { it.copy(parallel = true, bypass = false) }
             LabMode.B_REPLACE -> fx.updateGlobals { it.copy(parallel = false, bypass = false) }
             else -> Unit
+        }
+        if (mode == LabMode.D_DRUMS) drums?.let { dc ->
+            d["kit"] = dc.kit.name
+            d["pads_no_kit"] = dc.pads.size.toString()
+            d["random_percussion"] = "${(dc.state.value.seq.randomPerc * 100).toInt()}%"
         }
         if (mode == LabMode.A_PARALLEL || mode == LabMode.B_REPLACE) d["modo_saida"] = if (mode == LabMode.A_PARALLEL) "paralelo (só o efeito)" else "completo (substituição)"
         return if (problems.isEmpty()) StepResult("prep", Verdict.PASS, "Ambiente pronto: ${route.label}, Spotify $spotify", d)
@@ -433,8 +445,24 @@ class LabEngine(
     }
 
     /** Independent Mode: a drone plays for 40 s while the user switches the output; checks recovery. */
-    private suspend fun routeStep(): StepResult {
+    private suspend fun routeStep(useDrums: Boolean = false): StepResult {
         if (!padsRunning()) return StepResult("route", Verdict.FAIL, "Ative a mesa independente (Modo Independente › ATIVAR MESA).")
+        if (useDrums) return drumRun("route", 40) { start, end, samples ->
+            val changes = samples.map { it.deviceId }.filter { it > 0 }.distinct().size - 1
+            val d = linkedMapOf(
+                "rotas_observadas" to samples.map { it.deviceId }.filter { it > 0 }.distinct().joinToString(" → ") { "id $it" },
+                "reaberturas_do_stream" to (end.status.restarts - start.status.restarts).toString(),
+                "estado_reconectando_visto" to if (samples.any { it.restarting }) "sim" else "não",
+                "falha_de_reabertura" to if (samples.any { it.failed }) "sim" else "não",
+                "sequenciador_avancando_no_fim" to if (advancedAtEnd(samples)) "sim" else "não",
+            )
+            when {
+                samples.any { it.failed } -> StepResult("route", Verdict.FAIL, "O motor não conseguiu reabrir a saída após a troca de rota.", d)
+                !end.status.running || !advancedAtEnd(samples) -> StepResult("route", Verdict.FAIL, "A Drum Machine não voltou a tocar após a troca.", d)
+                changes <= 0 -> StepResult("route", Verdict.WARN, "Nenhuma troca de rota foi observada durante os 40 s (a saída foi trocada?).", d)
+                else -> StepResult("route", Verdict.PASS, "A Drum Machine acompanhou $changes troca(s) de rota e seguiu tocando.", d)
+            }
+        }
         val start = status()
         val seen = mutableListOf("${routes.route.value.label} (id ${start.deviceId})")
         var lastDev = start.deviceId
@@ -523,6 +551,227 @@ class LabEngine(
     }
 
     // ------------------------------------------------------------------ verdict & report
+    // ------------------------------------------------------------------ Drums (mode D)
+    private class DrumSample(val tMs: Long, val step: Int, val playing: Boolean, val triggers: Int, val visible: Boolean,
+                             val deviceId: Int, val restarting: Boolean, val failed: Boolean, val running: Boolean, val cpu: Float)
+    private class DrumSnap(val status: EngineStatus, val poll: com.fxstudio.app.state.DrumPoll)
+
+    private fun drumPollNow(): com.fxstudio.app.state.DrumPoll {
+        val n = drums?.catalog?.limits?.maxPads ?: 64
+        val b = FloatArray(6 + 3 * n)
+        if (NativeEngine.loaded) NativeEngine.nativeDrumPoll(b)
+        return com.fxstudio.app.state.DrumPoll.from(b, n)
+    }
+
+    private fun snap() = DrumSnap(status(), drumPollNow())
+
+    /** Steps advanced between consecutive samples (unwrapped modulo the pattern length). */
+    private fun advance(samples: List<DrumSample>, steps: Int, from: Long = 0, to: Long = Long.MAX_VALUE, onlyHidden: Boolean = false): Int {
+        var adv = 0
+        for (i in 1 until samples.size) {
+            val a = samples[i - 1]; val b = samples[i]
+            if (b.tMs < from || b.tMs > to || a.step < 0 || b.step < 0) continue
+            if (onlyHidden && (a.visible || b.visible)) continue
+            adv += ((b.step - a.step) % steps + steps) % steps
+        }
+        return adv
+    }
+
+    private fun advancedAtEnd(samples: List<DrumSample>): Boolean {
+        val tail = samples.takeLast(10)
+        return tail.size >= 2 && tail.zipWithNext().any { (a, b) -> a.step >= 0 && b.step >= 0 && a.step != b.step }
+    }
+
+    /** A dense test groove on the current kit (restored afterwards). */
+    private fun testGroove(dc: com.fxstudio.app.state.DrumController): Map<String, List<Int>> =
+        dc.pads.filter { dc.catalog.sound(it.sound)?.phrase != true }.take(16).withIndex().associate { (i, p) ->
+            p.id to List(32) { s -> if (((s * 7 + i * 3) % 5) < 2) 100 else 0 }
+        }
+
+    /** Plays the Drum Machine for [seconds] (test groove if the pattern is empty) and samples the engine. */
+    private suspend fun drumRun(id: String, seconds: Int, periodMs: Long = 250, onSample: (Long) -> Unit = {},
+                                evaluate: (DrumSnap, DrumSnap, List<DrumSample>) -> StepResult): StepResult {
+        val dc = drums ?: return StepResult(id, Verdict.SKIPPED, "Drums indisponíveis")
+        if (!padsRunning()) return StepResult(id, Verdict.FAIL, "Ative a mesa (Drums › ATIVAR).")
+        val saved = dc.snapshot()
+        if (dc.state.value.pattern.tracks.values.none { t -> t.take(dc.state.value.seq.steps).any { it > 0 } }) dc.setPatternTracks(testGroove(dc))
+        val start = snap()
+        val samples = mutableListOf<DrumSample>()
+        val t0 = System.currentTimeMillis()
+        dc.play()
+        try {
+            while (System.currentTimeMillis() - t0 < seconds * 1000L) {
+                delay(periodMs)
+                val t = System.currentTimeMillis() - t0
+                onSample(t)
+                val st = status(); val p = drumPollNow()
+                samples += DrumSample(t, p.step, p.playing, p.triggers.sum(), uiVisible(), st.deviceId, st.restarting, st.failed, st.running, st.cpuLoadPercent)
+            }
+        } finally {
+            dc.stop()
+            dc.restore(saved)
+        }
+        return evaluate(start, snap(), samples)
+    }
+
+    /** Ghost-trigger check: 20 s with nothing playing must produce zero pad hits. */
+    private suspend fun drumIdle(): StepResult {
+        val dc = drums ?: return StepResult("drum_idle", Verdict.SKIPPED, "Drums indisponíveis")
+        if (!padsRunning()) return StepResult("drum_idle", Verdict.FAIL, "Ative a mesa (Drums › ATIVAR).")
+        dc.stop()
+        dc.stopAll()
+        delay(800)
+        val start = drumPollNow()
+        val repeating = start.repeating.withIndex().filter { it.value }.map { it.index }
+        var last = start
+        val fired = linkedMapOf<Int, Int>()
+        repeat(80) {
+            delay(250)
+            val p = drumPollNow()
+            for (i in p.triggers.indices) {
+                val dlt = p.triggers[i] - last.triggers.getOrElse(i) { 0 }
+                if (dlt > 0) fired[i] = (fired[i] ?: 0) + dlt
+            }
+            last = p
+        }
+        val names = fired.entries.joinToString { (i, n) -> "${dc.pads.getOrNull(i)?.let { dc.displayName(it) } ?: "pad ${i + 1}"} ×$n" }
+        val d = linkedMapOf(
+            "pads_que_dispararam" to names.ifEmpty { "nenhum" },
+            "repeat_ativo_no_inicio" to if (repeating.isEmpty()) "nenhum" else repeating.joinToString { "pad ${it + 1}" },
+            "random_percussion" to "${(dc.state.value.seq.randomPerc * 100).toInt()}% (só age com PLAY)",
+            "toques_descartados_por_atraso" to last.stale.toString(),
+            "vozes_no_fim" to last.voices.toString(),
+        )
+        return if (fired.isEmpty()) StepResult("drum_idle", Verdict.PASS, "Nenhum pad disparou em 20 s sem interação.", d)
+        else StepResult("drum_idle", Verdict.FAIL, "Disparo sem interação: $names", d)
+    }
+
+    /** Dense groove + kit effects at 140 → 90 → 170 BPM; tempo accuracy, CPU, XRuns, lost events. */
+    private suspend fun drumStress(): StepResult {
+        val dc = drums ?: return StepResult("drum_stress", Verdict.SKIPPED, "Drums indisponíveis")
+        if (!padsRunning()) return StepResult("drum_stress", Verdict.FAIL, "Ative a mesa (Drums › ATIVAR).")
+        val saved = dc.snapshot()
+        dc.setPatternTracks(testGroove(dc))
+        val segments = listOf(140f, 90f, 170f)
+        dc.setSeq { it.copy(bpm = segments[0], steps = 16, loop = true, swing = 0f, humanize = 0f) }
+        var seg = 0
+        val bounds = mutableListOf(0L)
+        val result = drumRun("drum_stress", 30, periodMs = 200, onSample = { t ->
+            val want = (t / 10_000L).toInt().coerceAtMost(2)
+            if (want != seg) { seg = want; bounds += t; dc.setSeq { it.copy(bpm = segments[seg]) } }
+        }) { start, end, samples ->
+            val acc = segments.indices.map { k ->
+                val from = (k * 10_000L) + 1_000L
+                val to = (k + 1) * 10_000L
+                val got = advance(samples, 16, from, to)
+                val expected = segments[k] / 60f * 4f * ((to - from) / 1000f)
+                got / expected
+            }
+            val xruns = if (start.status.xruns >= 0 && end.status.xruns >= 0) end.status.xruns - start.status.xruns else -1
+            val cpuMax = samples.maxOfOrNull { it.cpu } ?: 0f
+            val lost = end.poll.dropped - start.poll.dropped
+            val d = linkedMapOf(
+                "precisao_140_bpm" to "%.1f%%".format(acc[0] * 100), "precisao_90_bpm" to "%.1f%%".format(acc[1] * 100),
+                "precisao_170_bpm" to "%.1f%%".format(acc[2] * 100),
+                "batidas_no_teste" to (samples.lastOrNull()?.triggers?.minus(start.poll.triggers.sum()) ?: 0).toString(),
+                "cpu_callback_max" to "%.1f%%".format(cpuMax),
+                "xruns_durante_teste" to if (xruns >= 0) xruns.toString() else "indisponível",
+                "underruns" to (end.status.underruns - start.status.underruns).toString(),
+                "eventos_perdidos" to lost.toString(),
+                "clipping" to (end.status.clipEvents - start.status.clipEvents).toString(),
+                "resets_nan" to (end.status.nanResets - start.status.nanResets).toString(),
+            )
+            val problems = mutableListOf<String>()
+            acc.forEachIndexed { k, a -> if (a < 0.95f || a > 1.05f) problems += "andamento a ${segments[k].toInt()} BPM com %.0f%% do esperado".format(a * 100) }
+            if (xruns > 0) problems += "$xruns falhas de buffer (XRuns)"
+            if (cpuMax >= 80f) problems += "CPU do callback chegou a %.0f%%".format(cpuMax)
+            if (lost > 0) problems += "$lost eventos perdidos"
+            if (end.status.nanResets > start.status.nanResets) problems += "resets de NaN"
+            if (problems.isEmpty()) StepResult("drum_stress", Verdict.PASS, "Ritmo estável nas 3 velocidades, sem falhas (CPU máx. %.0f%%).".format(cpuMax), d)
+            else StepResult("drum_stress", Verdict.WARN, problems.joinToString("; "), d)
+        }
+        dc.restore(saved)
+        return result
+    }
+
+    /** The sequencer must keep playing with the app in the background / screen locked. */
+    private suspend fun drumBackground(): StepResult = drumRun("drum_background", 40, periodMs = 500) { start, end, samples ->
+        val hiddenMs = samples.zipWithNext().filter { (a, b) -> !a.visible && !b.visible }.sumOf { (a, b) -> b.tMs - a.tMs }
+        val bpm = drums?.state?.value?.seq?.bpm ?: 120f
+        val steps = drums?.state?.value?.seq?.steps ?: 16
+        val got = advance(samples, steps, onlyHidden = true)
+        val expected = bpm / 60f * 4f * hiddenMs / 1000f
+        val d = linkedMapOf(
+            "tempo_em_segundo_plano" to "%.1f s".format(hiddenMs / 1000f),
+            "passos_em_segundo_plano" to "$got (esperado ~%.0f)".format(expected),
+            "xruns" to if (start.status.xruns >= 0 && end.status.xruns >= 0) (end.status.xruns - start.status.xruns).toString() else "indisponível",
+            "motor_ativo_no_fim" to if (end.status.running) "sim" else "não",
+        )
+        when {
+            hiddenMs < 8000 -> StepResult("drum_background", Verdict.WARN, "O app ficou visível quase todo o tempo: saia do FX Studio por ~20 s durante o teste.", d)
+            got < expected * 0.9f -> StepResult("drum_background", Verdict.FAIL, "O sequenciador parou ou atrasou em segundo plano.", d)
+            else -> StepResult("drum_background", Verdict.PASS, "A Drum Machine seguiu tocando %.0f s em segundo plano.".format(hiddenMs / 1000f), d)
+        }
+    }
+
+    /** Interruptions (other apps' audio, calls, notifications, route glitches): audio and sequencer must continue/recover. */
+    private suspend fun interruption(): StepResult = drumRun("interruption", 40, periodMs = 250) { start, end, samples ->
+        val restarts = end.status.restarts - start.status.restarts
+        val d = linkedMapOf(
+            "reaberturas_do_stream" to restarts.toString(),
+            "estado_reconectando_visto" to if (samples.any { it.restarting }) "sim" else "não",
+            "underruns" to (end.status.underruns - start.status.underruns).toString(),
+            "passos_sem_avancar_max" to "%.1f s".format(longestStall(samples) / 1000f),
+            "sequenciador_avancando_no_fim" to if (advancedAtEnd(samples)) "sim" else "não",
+            "observacao" to "O FX Studio não pede foco de áudio: o som de outros apps é mixado, não interrompe a Drum Machine.",
+        )
+        when {
+            samples.any { it.failed } || !end.status.running -> StepResult("interruption", Verdict.FAIL, "O áudio não voltou após a interrupção.", d)
+            !advancedAtEnd(samples) -> StepResult("interruption", Verdict.FAIL, "O sequenciador não estava avançando no fim do teste.", d)
+            else -> StepResult("interruption", Verdict.PASS,
+                if (restarts > 0) "O motor se reabriu $restarts vez(es) e a Drum Machine seguiu tocando." else "A Drum Machine seguiu tocando durante o teste.", d)
+        }
+    }
+
+    private fun longestStall(samples: List<DrumSample>): Long {
+        var best = 0L; var since = samples.firstOrNull()?.tMs ?: 0L
+        for (i in 1 until samples.size) {
+            if (samples[i].step != samples[i - 1].step) since = samples[i].tMs else best = max(best, samples[i].tMs - since)
+        }
+        return best
+    }
+
+    /** Persistence across a real app restart: compares a signature of kit, pads, pattern and tempo. */
+    private fun persistence(): StepResult {
+        val dc = drums ?: return StepResult("persistence", Verdict.SKIPPED, "Drums indisponíveis")
+        val s = dc.state.value
+        val sig = (com.fxstudio.app.state.DrumStore.encode(s.copy(patterns = emptyList(), kits = emptyList()))).hashCode().toString(16)
+        val prefs = context.getSharedPreferences("lab_drums", Context.MODE_PRIVATE)
+        val prevSig = prefs.getString("sig", null)
+        val prevPid = prefs.getInt("pid", -1)
+        val prevAt = prefs.getLong("at", 0L)
+        val pid = android.os.Process.myPid()
+        val file = File(context.filesDir, "drums.json")
+        val d = linkedMapOf(
+            "kit" to (s.working?.name ?: "-"), "pads" to (s.working?.pads?.size ?: 0).toString(),
+            "padrao" to dc.patternName(), "bpm" to s.seq.bpm.toInt().toString(),
+            "arquivo_drums_json" to if (file.exists()) "${file.length()} bytes" else "ainda não gravado",
+            "assinatura" to sig,
+        )
+        prefs.edit().putString("sig", sig).putInt("pid", pid).putLong("at", System.currentTimeMillis()).apply()
+        val fmt = SimpleDateFormat("dd/MM HH:mm", Locale.US)
+        return when {
+            prevSig == null -> StepResult("persistence", Verdict.INFO,
+                "Assinatura registrada. Feche o FX Studio (remova dos recentes), reabra e execute esta etapa de novo.", d)
+            prevPid == pid -> StepResult("persistence", Verdict.INFO,
+                "O app ainda não foi reaberto desde o registro de ${fmt.format(Date(prevAt))}: feche-o (remova dos recentes) e reabra.", d)
+            prevSig == sig -> StepResult("persistence", Verdict.PASS,
+                "Após reabrir o app, kit, pads, padrão e BPM são idênticos ao registro de ${fmt.format(Date(prevAt))}.", d)
+            else -> StepResult("persistence", Verdict.WARN,
+                "Estado diferente do registrado em ${fmt.format(Date(prevAt))} (algo foi alterado antes de fechar?). Novo registro feito.", d)
+        }
+    }
+
     fun verdict(r: LabRun): Pair<Verdict, String> = VerdictRules.evaluate(r)
 
     fun report(r: LabRun, catalog: Catalog): String {
@@ -554,7 +803,11 @@ class LabEngine(
         sb.appendLine()
         sb.appendLine("## Escuta guiada por efeito")
         LabProtocol.guidedEffects(r.mode).forEach { id ->
-            val name = if (id.startsWith("src:")) fx.padDisplayName(id) else catalog.byId(id)?.name ?: directLabel(id)
+            val name = when {
+                id.startsWith("src:") -> fx.padDisplayName(id)
+                id.startsWith("drum:") || id.startsWith("perf:") -> drumGuidedLabel(id)
+                else -> catalog.byId(id)?.name ?: directLabel(id)
+            }
             sb.appendLine("- $name: **${r.heard[id]?.label ?: "não testado"}**")
         }
         sb.appendLine()
@@ -580,6 +833,21 @@ class LabEngine(
         val md = File(dir, "validacao-${r.mode.code}-$stamp.md")
         md.writeText(report(r, catalog))
         return md
+    }
+
+    /** Pad index in the current kit for a guided id "drum:<role>" (-1 when the kit has no such instrument). */
+    fun drumGuidedPad(id: String): Int {
+        val dc = drums ?: return -1
+        val role = id.removePrefix("drum:")
+        val padId = com.fxstudio.app.state.DrumFactory.resolveRole(role, dc.kit, dc.catalog) ?: return -1
+        return dc.pads.indexOfFirst { it.id == padId }
+    }
+
+    fun drumGuidedLabel(id: String): String {
+        if (id == "perf:fill") return "Drum Fill (performance)"
+        val dc = drums ?: return id
+        val i = drumGuidedPad(id)
+        return if (i >= 0) dc.displayName(dc.pads[i]) else "${id.removePrefix("drum:")} (não existe neste kit)"
     }
 
     fun savedReports(): List<File> = File(context.filesDir, "reports").listFiles { f -> f.extension == "md" }?.sortedByDescending { it.lastModified() } ?: emptyList()
