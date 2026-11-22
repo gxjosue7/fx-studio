@@ -112,4 +112,12 @@ object NativeEngine {
     external fun nativeDjPauseAll()
     external fun nativeDjCollect()
     external fun nativeDjState(deck: Int, out: DoubleArray)
+    external fun nativeDjAnalyze(handle: Long, out: DoubleArray): Boolean
+    external fun nativeDjSetSamplerGain(db: Float)
+    external fun nativeDjSelfTest(tmpDir: String, out: DoubleArray): String
+    external fun nativeRecStart(path: String): Int
+    external fun nativeRecPause(on: Boolean)
+    external fun nativeRecStop(): Long
+    external fun nativeRecCancel()
+    external fun nativeRecStatus(out: LongArray)
 }

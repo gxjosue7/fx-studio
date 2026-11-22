@@ -27,6 +27,9 @@ import com.fxstudio.app.state.AppMode
 import com.fxstudio.app.state.DjBridge
 import com.fxstudio.app.state.DjCache
 import com.fxstudio.app.state.DjController
+import com.fxstudio.app.state.DjFxCatalog
+import com.fxstudio.app.state.DjRecorder
+import com.fxstudio.app.audio.RecordingExport
 import com.fxstudio.app.state.DjLibrarySource
 import com.fxstudio.app.state.DjStore
 import com.fxstudio.app.state.DrumBridge
@@ -130,6 +133,17 @@ object NativeDjBridge : DjBridge {
     override fun pauseAll() = ok { NativeEngine.nativeDjPauseAll() }
     override fun collect() = ok { NativeEngine.nativeDjCollect() }
     override fun state(deck: Int, out: DoubleArray) = ok { NativeEngine.nativeDjState(deck, out) }
+    override fun analyze(handle: Long, out: DoubleArray): Boolean = NativeEngine.loaded && NativeEngine.nativeDjAnalyze(handle, out)
+    override fun setFx(target: Int, slot: Int, effect: Int): Boolean = !NativeEngine.loaded || NativeEngine.nativeDjSetFx(target, slot, effect)
+    override fun setFxEnabled(target: Int, slot: Int, on: Boolean) = ok { NativeEngine.nativeDjSetFxEnabled(target, slot, on) }
+    override fun setFxMix(target: Int, slot: Int, mix: Float) = ok { NativeEngine.nativeDjSetFxMix(target, slot, mix) }
+    override fun setFxParam(target: Int, slot: Int, param: Int, value: Float) = ok { NativeEngine.nativeDjSetFxParam(target, slot, param, value) }
+    override fun setSamplerGain(db: Float) = ok { NativeEngine.nativeDjSetSamplerGain(db) }
+    override fun recStart(path: String): Int = if (NativeEngine.loaded) NativeEngine.nativeRecStart(path) else -38
+    override fun recPause(on: Boolean) = ok { NativeEngine.nativeRecPause(on) }
+    override fun recStop(): Long = if (NativeEngine.loaded) NativeEngine.nativeRecStop() else 0L
+    override fun recCancel() = ok { NativeEngine.nativeRecCancel() }
+    override fun recStatus(out: LongArray) = ok { NativeEngine.nativeRecStatus(out) }
 }
 
 /** Manual dependency graph (small app: no DI framework needed). */
@@ -166,8 +180,10 @@ class AppGraph(
     private val djStore = DjStore(File(app.filesDir, "dj.json"), scope)
     /** Audio focus of the DJ Mode (Spotify pauses); requested by the service when the DJ source starts. */
     val djFocus = DjAudioFocus(app) { change -> scope.launch { dj.onFocusChange(change) } }
+    private val djBridge: DjBridge = djBridgeOverride ?: NativeDjBridge
+    private val drumBridge: DrumBridge = drumBridgeOverride ?: NativeDrumBridge
     val dj: DjController = DjController(
-        bridge = djBridgeOverride ?: NativeDjBridge,
+        bridge = djBridge,
         initial = djStore.load(),
         persist = djStore::save,
         decoder = djDecoderOverride ?: MediaCodecTrackDecoder(app),
@@ -177,7 +193,11 @@ class AppGraph(
         requestFocus = { djFocus.request() },
         engineRunning = { AudioRuntime.state.value.let { it.running && it.source == SourceKind.DJ } },
         startEngine = { requestDjEngine() },
+        fxCatalog = DjFxCatalog(catalog, drumCatalog).takeIf { !it.isEmpty },
+        setDrumGlobal = { id, v -> drumCatalog.global(id).let { i -> if (i >= 0) drumBridge.setGlobal(i, v) } },
     )
+    /** DJ mix recordings (WAV of the final DJ output). */
+    val djRecorder = DjRecorder(djBridge, RecordingExport.dir(app))
     /** The DJ screen is shown (landscape, full screen). */
     val djVisible = MutableStateFlow(false)
     /** Orientation before the DJ Mode (restored on exit; survives Activity re-creation). */
@@ -234,7 +254,7 @@ class AppGraph(
                         if (!pads.contentEquals(_padStates.value)) _padStates.value = pads.copyOf()
                     }
                     val djActive = djVisible.value || AudioRuntime.state.value.source == SourceKind.DJ
-                    if (djActive) launch(Dispatchers.Main) { dj.poll() }
+                    if (djActive) launch(Dispatchers.Main) { dj.poll(); djRecorder.poll()?.let { dj.showMessage(it) } }
                     if (!drumCatalog.isEmpty) {
                         NativeEngine.nativeDrumPoll(drumBuf)
                         val dp = DrumPoll.from(drumBuf, maxPads)

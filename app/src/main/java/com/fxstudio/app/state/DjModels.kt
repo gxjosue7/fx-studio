@@ -21,6 +21,17 @@ data class DjTrackEntry(
     val bpm: Float = 0f,
     /** Folder (tree URI) the track came from, if added with a folder. */
     val folder: String? = null,
+    /** Beat grid: seconds of the first downbeat (with [bpm]). */
+    val firstBeat: Double = 0.0,
+    /** 0..1 confidence of the automatic detection (0 when manual / unknown). */
+    val bpmConfidence: Float = 0f,
+    /** Where the tempo came from: 0 unknown, 1 analysis, 2 manual (tap / typed / x2). */
+    val bpmSource: Int = 0,
+    /** Tempo changes along the track: the grid is an average (shown as such). */
+    val variableTempo: Boolean = false,
+    /** The user moved the grid (first beat): a new analysis keeps it. */
+    val gridEdited: Boolean = false,
+    val analysisVersion: Int = 0,
 )
 
 /** Per-track performance data that survives app restarts. */
@@ -43,6 +54,7 @@ data class DjDeckSettings(
     val fader: Float = 1f,
     /** Crossfader side: 0 = A, 1 = THRU, 2 = B; -1 = the deck's own side (A for deck 1, B for deck 2). */
     val xfAssign: Int = -1,
+    val sync: Boolean = false,
 ) {
     fun assign(deck: Int): Int = if (xfAssign in 0..2) xfAssign else if (deck == 0) 0 else 2
 }
@@ -61,7 +73,45 @@ data class DjState(
     /** 0 smooth (equal power), 1 linear, 2 sharp (scratch). */
     val crossfaderCurve: Int = 0,
     val masterDb: Float = 0f,
+    val quantize: Boolean = true,
+    /** Deck that leads SYNC (0 = A, 1 = B). */
+    val syncMaster: Int = 0,
+    /** FX slots: deck A 0-1, deck B 0-1, master 0-1 (see [DjFx.index]). Never restored "on". */
+    val fx: List<DjFxSlot> = List(6) { DjFxSlot() },
+    val sampler: DjSamplerSettings = DjSamplerSettings(),
 )
+
+@Serializable
+data class DjFxSlot(
+    val effectId: String? = null,
+    val enabled: Boolean = false,
+    val mix: Float = 1f,
+    /** Parameter values by parameter id (defaults when missing). */
+    val params: Map<String, Float> = emptyMap(),
+    /** Beat division for time/rate parameters (0 = free, in Hz / ms). */
+    val beats: Float = 0f,
+)
+
+@Serializable
+data class DjSamplerSettings(
+    val gainDb: Float = 0f,
+    /** Live pad quantize on the deck grid: 0 off, 1 = 1/16, 2 = 1/8, 3 = 1/4, 4 = 1 bar. */
+    val quantize: Int = 2,
+    /** The drum machine follows the decks' tempo and bar phase. */
+    val syncMachine: Boolean = true,
+)
+
+/** Recorder state shown in the DJ screen. */
+data class DjRecState(
+    val state: Int = 0,          // 0 idle, 1 recording, 2 paused, 3 error
+    val seconds: Double = 0.0,
+    val dropped: Long = 0,
+    val file: String? = null,
+    val error: String? = null,
+)
+
+/** A finished mix recording. */
+data class DjRecording(val path: String, val name: String, val bytes: Long, val seconds: Double, val modified: Long)
 
 /** Live state of one deck read from the engine. */
 data class DeckLive(
@@ -81,13 +131,30 @@ data class DeckLive(
     val stampNs: Long = 0L,
     val masterPeak: Float = 0f,
     val hotCues: List<Double> = List(8) { -1.0 },
+    /** Beat position on the grid (beats since the first beat), null without grid. */
+    val beat: Double? = null,
+    /** Pitch actually applied (the master's tempo while synced). */
+    val effPitch: Float = 0f,
+    /** Seconds where the track continues underneath a roll / censor, null if none. */
+    val slip: Double? = null,
+    val phaseError: Float = 0f,
+    val synced: Boolean = false,
+    val rolling: Boolean = false,
+    val reverse: Boolean = false,
 ) {
     companion object {
+        const val SIZE = 22
         fun from(a: DoubleArray): DeckLive {
             if (a.size < 18) return DeckLive()
             val f = a[2].toInt()
+            val ext = a.size >= SIZE
             return DeckLive(a[0], a[1], f and 1 != 0, f and 2 != 0, f and 4 != 0, f and 8 != 0, f and 16 != 0, f and 32 != 0,
-                a[3], a[4], a[5], a[6].toFloat(), a[7].toFloat(), a[8].toLong(), a[9].toFloat(), (10 until 18).map { a[it] })
+                a[3], a[4], a[5], a[6].toFloat(), a[7].toFloat(), a[8].toLong(), a[9].toFloat(), (10 until 18).map { a[it] },
+                beat = if (ext && a[18] > -1e8) a[18] else null,
+                effPitch = if (ext) a[19].toFloat() else 0f,
+                slip = if (ext && a[20] >= 0.0) a[20] else null,
+                phaseError = if (ext) a[21].toFloat() else 0f,
+                synced = f and 64 != 0, rolling = f and 128 != 0, reverse = f and 256 != 0)
         }
     }
 }
@@ -105,9 +172,11 @@ data class DeckLoad(
     val peakCount: Int = 0,
     val sampleRate: Float = 44100f,
     val durationS: Double = 0.0,
+    val analyzing: Boolean = false,
 ) {
     override fun equals(other: Any?) = other is DeckLoad && trackId == other.trackId && progress == other.progress &&
-        decoding == other.decoding && error == other.error && peakCount == other.peakCount && title == other.title
+        decoding == other.decoding && error == other.error && peakCount == other.peakCount && title == other.title &&
+        analyzing == other.analyzing
     override fun hashCode() = (trackId?.hashCode() ?: 0) * 31 + peakCount
 }
 
@@ -120,14 +189,14 @@ object DjCmd {
     const val PLAY = 0; const val PAUSE = 1; const val PLAY_PAUSE = 2; const val CUE_DOWN = 3; const val CUE_UP = 4; const val SEEK = 5
     const val HOT_SET = 6; const val HOT_JUMP = 7; const val HOT_DELETE = 8; const val LOOP_IN = 9; const val LOOP_OUT = 10
     const val LOOP_EXIT = 11; const val RELOOP = 12; const val AUTO_LOOP = 13; const val BEAT_JUMP = 14; const val JOG_TOUCH = 15
-    const val JOG_MOVE = 16; const val SET_CUE = 17
+    const val JOG_MOVE = 16; const val SET_CUE = 17; const val ROLL_START = 18; const val ROLL_END = 19; const val REVERSE = 20
 }
 
 /** Deck parameters (must match DjEngine::DeckParam) and globals. */
 object DjParam {
     const val PITCH = 0; const val TRIM = 1; const val EQ_LOW = 2; const val EQ_MID = 3; const val EQ_HIGH = 4; const val FILTER = 5
-    const val FADER = 6; const val XF_ASSIGN = 7; const val BPM = 8; const val FIRST_BEAT = 9
-    const val G_CROSSFADER = 0; const val G_CURVE = 1; const val G_MASTER = 2
+    const val FADER = 6; const val XF_ASSIGN = 7; const val BPM = 8; const val FIRST_BEAT = 9; const val SYNC = 10
+    const val G_CROSSFADER = 0; const val G_CURVE = 1; const val G_MASTER = 2; const val G_QUANTIZE = 3; const val G_SYNC_MASTER = 4
 }
 
 /** Native side of the DJ Mode (fake in JVM tests). Track handles are opaque native pointers. */
@@ -145,6 +214,20 @@ interface DjBridge {
     fun pauseAll() {}
     fun collect() {}
     fun state(deck: Int, out: DoubleArray) {}
+    /** Beat analysis of a decoded track: [bpm, firstBeat, confidence, variable, bpmMin, bpmMax, beatsPerBar, version]. */
+    fun analyze(handle: Long, out: DoubleArray): Boolean = false
+    fun setFx(target: Int, slot: Int, effect: Int): Boolean = true
+    fun setFxEnabled(target: Int, slot: Int, on: Boolean) {}
+    fun setFxMix(target: Int, slot: Int, mix: Float) {}
+    fun setFxParam(target: Int, slot: Int, param: Int, value: Float) {}
+    fun setSamplerGain(db: Float) {}
+    /** 0 = recording, negative errno otherwise. */
+    fun recStart(path: String): Int = -38
+    fun recPause(on: Boolean) {}
+    fun recStop(): Long = 0L
+    fun recCancel() {}
+    /** [state, frames, dropped, errno, sampleRate, limitReached] */
+    fun recStatus(out: LongArray) {}
 }
 
 /**

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Files FX Studio may hand to other apps (share sheet): only the DJ mix recordings. -->
+<paths>
+    <external-files-path name="mixes" path="Music/" />
+    <files-path name="mixes_internal" path="dj_recordings/" />
+</paths>

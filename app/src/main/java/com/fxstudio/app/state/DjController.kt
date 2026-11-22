@@ -51,6 +51,10 @@ class DjController(
     private val startEngine: () -> Unit = {},
     private val nanoClock: () -> Long = System::nanoTime,
     private val clock: () -> Long = System::currentTimeMillis,
+    /** Effects for the FX section (null: FX unavailable, e.g. native library missing). */
+    val fxCatalog: DjFxCatalog? = null,
+    /** Sets a DrumEngine global by id (sampler quantize / drum machine sync). */
+    private val setDrumGlobal: (String, Float) -> Unit = { _, _ -> },
 ) {
     private val lock = Any()
     private val _state = MutableStateFlow(normalize(initial))
@@ -76,7 +80,8 @@ class DjController(
     private var resumeAfterFocus = emptySet<Int>()
     private val taps = Array(DECKS) { TapTempo(clock) }
     private val importMutex = Mutex()
-    private val buf = DoubleArray(18)
+    private val buf = DoubleArray(DeckLive.SIZE)
+    private val fxTempoPushed = FloatArray(6)
     private var restored = false
 
     init {
@@ -89,7 +94,10 @@ class DjController(
         val decks = (s.decks + List(DECKS) { DjDeckSettings() }).take(DECKS)
         val loaded = (s.loaded + List(DECKS) { null }).take(DECKS)
         val marks = s.marks.mapValues { (_, m) -> m.copy(hotCues = (m.hotCues + List(HOT_CUES) { -1.0 }).take(HOT_CUES)) }
-        return s.copy(decks = decks, loaded = loaded, marks = marks, crossfaderCurve = s.crossfaderCurve.coerceIn(0, 2))
+        // effects are never restored switched on (a brake or a kill must not greet the next session)
+        val fx = (s.fx + List(6) { DjFxSlot() }).take(6).map { it.copy(enabled = false) }
+        return s.copy(decks = decks, loaded = loaded, marks = marks, crossfaderCurve = s.crossfaderCurve.coerceIn(0, 2), fx = fx,
+            syncMaster = s.syncMaster.coerceIn(0, 1))
     }
 
     private fun edit(f: (DjState) -> DjState) {
@@ -106,6 +114,7 @@ class DjController(
     fun entry(id: String?): DjTrackEntry? = id?.let { i -> _state.value.library.firstOrNull { it.id == i } }
 
     fun consumeMessage() { _message.value = null }
+    fun showMessage(text: String) { _message.value = text }
     private fun notice(text: String) { _message.value = text }
 
     // ================================================================ engine sync
@@ -116,7 +125,20 @@ class DjController(
         bridge.setGlobal(DjParam.G_CROSSFADER, s.crossfader)
         bridge.setGlobal(DjParam.G_CURVE, s.crossfaderCurve.toFloat())
         pushMaster()
-        for (d in 0 until DECKS) bridge.setParam(d, DjParam.BPM, entry(_loads.value[d].trackId)?.bpm ?: 0f)
+        bridge.setGlobal(DjParam.G_QUANTIZE, if (s.quantize) 1f else 0f)
+        bridge.setGlobal(DjParam.G_SYNC_MASTER, s.syncMaster.toFloat())
+        for (d in 0 until DECKS) pushGrid(d)
+        for (t in 0..DjFx.MASTER) for (sl in 0 until DjFx.SLOTS) pushFxSlot(t, sl)
+        bridge.setSamplerGain(s.sampler.gainDb)
+        setDrumGlobal("pad_quantize", s.sampler.quantize.toFloat())
+        setDrumGlobal("sync_deck", if (s.sampler.syncMachine) 1f else 0f)
+    }
+
+    /** Beat grid of the track on a deck (BPM 0 = no grid: quantize and sync are off for it). */
+    private fun pushGrid(d: Int) {
+        val e = entry(_loads.value.getOrNull(d)?.trackId)
+        bridge.setParam(d, DjParam.BPM, if (e != null && e.bpm > 0f) e.bpm else 0f)
+        bridge.setParam(d, DjParam.FIRST_BEAT, (e?.firstBeat ?: 0.0).toFloat())
     }
 
     private fun pushDeck(d: Int, k: DjDeckSettings) {
@@ -128,6 +150,7 @@ class DjController(
         bridge.setParam(d, DjParam.FILTER, k.filter)
         bridge.setParam(d, DjParam.FADER, k.fader)
         bridge.setParam(d, DjParam.XF_ASSIGN, k.assign(d).toFloat())
+        bridge.setParam(d, DjParam.SYNC, if (k.sync) 1f else 0f)
     }
 
     private fun pushMaster() = bridge.setGlobal(DjParam.G_MASTER, _state.value.masterDb + if (_ducked.value) DUCK_DB else 0f)
@@ -186,6 +209,7 @@ class DjController(
         val l = List(DECKS) { fresh(it) }
         _live.value = l
         for (d in 0 until DECKS) syncMarks(d, l[d])
+        refreshSyncedFx()
     }
 
     fun fresh(d: Int): DeckLive = synchronized(buf) { bridge.state(d, buf); DeckLive.from(buf) }
@@ -354,17 +378,247 @@ class DjController(
     }
 
     // ================================================================ tempo
+    /** Manual tempo (typed, tapped, ×2, ÷2); 0 clears it. The grid anchor (first beat) is kept. */
     fun setTrackBpm(id: String, bpm: Float) {
         val b = if (bpm in 40f..250f) bpm else 0f
-        edit { s -> s.copy(library = s.library.map { if (it.id == id) it.copy(bpm = b) else it }) }
-        for (d in 0 until DECKS) if (_loads.value[d].trackId == id) bridge.setParam(d, DjParam.BPM, b)
+        editTrack(id) { it.copy(bpm = b, bpmSource = if (b > 0f) 2 else 0, bpmConfidence = if (b > 0f) it.bpmConfidence else 0f) }
+    }
+
+    private fun editTrack(id: String, f: (DjTrackEntry) -> DjTrackEntry) {
+        edit { s -> s.copy(library = s.library.map { if (it.id == id) f(it) else it }) }
+        for (d in 0 until DECKS) if (_loads.value[d].trackId == id) pushGrid(d)
+    }
+
+    private fun deckTrack(d: Int): DjTrackEntry? = entry(_loads.value.getOrNull(d)?.trackId)
+    fun hasGrid(d: Int): Boolean = (deckTrack(d)?.bpm ?: 0f) > 0f
+
+    fun setDeckBpm(d: Int, bpm: Float) { deckTrack(d)?.let { setTrackBpm(it.id, bpm) } }
+    fun scaleBpm(d: Int, factor: Float) { deckTrack(d)?.let { if (it.bpm > 0f) setTrackBpm(it.id, it.bpm * factor) } }
+    fun nudgeBpm(d: Int, delta: Float) { deckTrack(d)?.let { if (it.bpm > 0f) setTrackBpm(it.id, Math.round((it.bpm + delta) * 100f) / 100f) } }
+
+    private fun barSeconds(e: DjTrackEntry) = 4.0 * 60.0 / e.bpm
+
+    /** The playhead is on a downbeat: the grid is moved so that a bar starts exactly here. */
+    fun setDownbeatHere(d: Int) {
+        val e = deckTrack(d) ?: return
+        if (e.bpm <= 0f) { notice("Defina o BPM antes (TAP ou análise)"); return }
+        val pos = fresh(d).position
+        val bar = barSeconds(e)
+        editTrack(e.id) { it.copy(firstBeat = ((pos % bar) + bar) % bar, gridEdited = true) }
+    }
+
+    /** Moves the grid by [ms] (fine alignment) or by whole beats (which beat is "1"). */
+    fun shiftGrid(d: Int, ms: Double = 0.0, beats: Int = 0) {
+        val e = deckTrack(d) ?: return
+        if (e.bpm <= 0f) return
+        val bar = barSeconds(e)
+        val nf = e.firstBeat + ms / 1000.0 + beats * 60.0 / e.bpm
+        editTrack(e.id) { it.copy(firstBeat = ((nf % bar) + bar) % bar, gridEdited = true) }
+    }
+
+    /** Back to the automatic tempo and grid (analysis again from the decoded cache). */
+    fun reanalyze(d: Int) {
+        val e = deckTrack(d) ?: return
+        val gen = loadGen[d]
+        editTrack(e.id) { it.copy(analysisVersion = 0, gridEdited = false, bpmSource = if (it.bpmSource == 2) 0 else it.bpmSource) }
+        val key = DjLibrary.cacheKey(e)
+        scope.launch(io) {
+            val h = bridge.trackOpen(cache.pcm(key).path)
+            if (h == 0L) { notice("A faixa ainda está carregando: a análise roda ao terminar"); return@launch }
+            try { analyze(d, gen, e.id, h, force = true) } finally { bridge.trackRelease(h) }
+        }
+    }
+
+    /** Runs the beat analysis on a loaded track (IO thread) when the stored one is missing or old. */
+    private fun analyze(d: Int, gen: Long, id: String, handle: Long, force: Boolean = false) {
+        val e = entry(id) ?: return
+        if (!force && e.analysisVersion >= ANALYSIS_VERSION) return
+        publish(d, gen) { it.copy(analyzing = true) }
+        val out = DoubleArray(8)
+        val ok = try { bridge.analyze(handle, out) } finally { publish(d, gen) { it.copy(analyzing = false) } }
+        val bpm = if (ok) out[0].toFloat() else 0f
+        val conf = if (ok) out[2].toFloat() else 0f
+        editTrack(id) { t ->
+            val manual = t.bpmSource == 2 && t.bpm > 0f
+            t.copy(
+                bpm = if (manual) t.bpm else bpm,
+                bpmSource = if (manual) 2 else if (bpm > 0f) 1 else 0,
+                firstBeat = if (t.gridEdited || !ok) t.firstBeat else out[1],
+                bpmConfidence = conf,
+                variableTempo = ok && out[3] > 0.5,
+                analysisVersion = ANALYSIS_VERSION,
+            )
+        }
+    }
+
+    // ================================================================ sync / quantize
+    fun setQuantize(on: Boolean) {
+        edit { it.copy(quantize = on) }
+        bridge.setGlobal(DjParam.G_QUANTIZE, if (on) 1f else 0f)
+    }
+
+    fun setSyncMaster(d: Int) {
+        val m = d.coerceIn(0, 1)
+        edit { it.copy(syncMaster = m) }
+        bridge.setGlobal(DjParam.G_SYNC_MASTER, m.toFloat())
+    }
+
+    /**
+     * SYNC on: the deck follows the other one (tempo and beat phase), which becomes the master.
+     * SYNC off: the deck keeps the tempo it had (its pitch fader takes that value: no jump).
+     */
+    fun setSync(d: Int, on: Boolean) {
+        if (d !in 0 until DECKS) return
+        if (on) {
+            if (!hasGrid(d)) { notice("SYNC precisa do BPM desta faixa (análise ou TAP)"); return }
+            val other = 1 - d
+            if (!hasGrid(other)) notice("O outro deck ainda não tem BPM: o SYNC começa quando tiver")
+            val s = _state.value
+            if (s.syncMaster == d && !(s.decks[other].sync)) setSyncMaster(other)
+            deck(d) { it.copy(sync = true) }
+        } else {
+            val eff = fresh(d).effPitch
+            val synced = fresh(d).synced
+            deck(d) { k ->
+                if (!synced) k.copy(sync = false)
+                else {
+                    val range = maxOf(k.pitchRange, PITCH_RANGES.firstOrNull { kotlin.math.abs(eff) <= it + 1e-4f } ?: 0.5f)
+                    k.copy(sync = false, pitchRange = range, pitch = eff.coerceIn(-range, range))
+                }
+            }
+        }
+    }
+
+    // ================================================================ roll / reverse
+    fun rollStart(d: Int, beats: Double) { if (loaded(d)) bridge.command(d, DjCmd.ROLL_START, 0, beats) }
+    fun rollEnd(d: Int) { if (d in 0 until DECKS) bridge.command(d, DjCmd.ROLL_END) }
+    /** Reverse while held; with [slip] the track resumes where it would have been (censor). */
+    fun reverse(d: Int, on: Boolean, slip: Boolean = true) {
+        if (d in 0 until DECKS && (loaded(d) || !on)) bridge.command(d, DjCmd.REVERSE, if (slip) 1 else 0, if (on) 1.0 else 0.0)
+    }
+
+    // ================================================================ effects
+    fun fxSlot(target: Int, slot: Int): DjFxSlot = _state.value.fx[DjFx.slotIndex(target, slot)]
+
+    private fun editFx(target: Int, slot: Int, f: (DjFxSlot) -> DjFxSlot) {
+        val i = DjFx.slotIndex(target, slot)
+        edit { s -> s.copy(fx = s.fx.toMutableList().also { it[i] = f(it[i]) }) }
+    }
+
+    /** Puts an effect in a slot (null empties it). The slot keeps its on/off state. */
+    fun setFxEffect(target: Int, slot: Int, id: String?) {
+        val cat = fxCatalog ?: return
+        val def = cat.def(id)
+        if (id != null && def == null) return
+        if (!bridge.setFx(DjFx.engineTarget(target), slot, def?.slot ?: -1)) { notice("Não foi possível carregar o efeito"); return }
+        val mix = def?.params?.firstOrNull { it.id == "mix" }?.def ?: 1f
+        val beats = if (def != null && (def.id in DjFx.TEMPO_NATIVE || DjFx.syncedParam(def) < 0)) 0f else 0.5f
+        editFx(target, slot) { it.copy(effectId = def?.id, params = emptyMap(), mix = if (def == null) 1f else maxOf(mix, 0.5f), beats = beats) }
+        pushFxSlot(target, slot, reinstall = false)
+    }
+
+    fun setFxEnabled(target: Int, slot: Int, on: Boolean) {
+        if (fxSlot(target, slot).effectId == null && on) return
+        editFx(target, slot) { it.copy(enabled = on) }
+        bridge.setFxEnabled(DjFx.engineTarget(target), slot, on)
+    }
+
+    fun setFxMix(target: Int, slot: Int, mix: Float) {
+        val m = mix.coerceIn(0f, 1f)
+        editFx(target, slot) { it.copy(mix = m) }
+        bridge.setFxMix(DjFx.engineTarget(target), slot, m)
+    }
+
+    fun setFxParam(target: Int, slot: Int, param: Int, value: Float) {
+        val def = fxCatalog?.def(fxSlot(target, slot).effectId) ?: return
+        val p = def.params.getOrNull(param) ?: return
+        val v = value.coerceIn(p.min, p.max)
+        editFx(target, slot) { it.copy(params = it.params + (p.id to v), beats = if (param == DjFx.syncedParam(def)) 0f else it.beats) }
+        bridge.setFxParam(DjFx.engineTarget(target), slot, param, v)
+    }
+
+    /** BPM sync of the time/rate parameter: [beats] per delay / per LFO cycle (0 = free). */
+    fun setFxBeats(target: Int, slot: Int, beats: Float) {
+        editFx(target, slot) { it.copy(beats = beats.coerceAtLeast(0f)) }
+        fxTempoPushed[DjFx.slotIndex(target, slot)] = 0f
+        refreshSyncedFx()
+    }
+
+    /** FX pad: toggles an effect on a deck (uses a free slot, else replaces the second one). */
+    fun quickFx(d: Int, id: String) {
+        if (fxCatalog?.def(id) == null || d !in 0 until DECKS) return
+        val slots = (0 until DjFx.SLOTS).map { fxSlot(d, it) }
+        val on = slots.indexOfFirst { it.effectId == id && it.enabled }
+        if (on >= 0) { setFxEnabled(d, on, false); return }
+        val slot = slots.indexOfFirst { it.effectId == id }.takeIf { it >= 0 }
+            ?: slots.indexOfFirst { it.effectId == null || !it.enabled }.takeIf { it >= 0 } ?: 1
+        if (fxSlot(d, slot).effectId != id) setFxEffect(d, slot, id)
+        setFxEnabled(d, slot, true)
+    }
+
+    fun quickFxActive(d: Int, id: String): Boolean = (0 until DjFx.SLOTS).any { fxSlot(d, it).let { s -> s.effectId == id && s.enabled } }
+
+    /** Tempo the effects of a target follow (deck tempo; master FX follow the sync master). */
+    fun fxTempo(target: Int): Float {
+        val d = if (target == DjFx.MASTER) _state.value.syncMaster else target
+        val b = deckTrack(d)?.bpm ?: 0f
+        return if (b > 0f) b * (1f + _live.value[d].effPitch.let { if (it != 0f) it else _state.value.decks[d].pitch }) else 120f
+    }
+
+    private fun pushFxSlot(target: Int, slot: Int, reinstall: Boolean = true) {
+        val cat = fxCatalog ?: return
+        val st = fxSlot(target, slot)
+        val et = DjFx.engineTarget(target)
+        val def = cat.def(st.effectId)
+        if (reinstall) bridge.setFx(et, slot, def?.slot ?: -1)
+        if (def != null) {
+            def.params.forEachIndexed { k, p -> bridge.setFxParam(et, slot, k, (st.params[p.id] ?: p.def).coerceIn(p.min, p.max)) }
+        }
+        bridge.setFxMix(et, slot, st.mix)
+        bridge.setFxEnabled(et, slot, st.enabled && def != null)
+        fxTempoPushed[DjFx.slotIndex(target, slot)] = 0f
+    }
+
+    /** Re-sends BPM-synced time/rate parameters when a tempo changes (pitch, sync, new track). */
+    private fun refreshSyncedFx() {
+        val cat = fxCatalog ?: return
+        for (t in 0..DjFx.MASTER) for (sl in 0 until DjFx.SLOTS) {
+            val st = fxSlot(t, sl)
+            val def = cat.def(st.effectId) ?: continue
+            if (st.beats <= 0f || def.id in DjFx.TEMPO_NATIVE) continue
+            val pi = DjFx.syncedParam(def)
+            if (pi < 0) continue
+            val tempo = fxTempo(t)
+            val i = DjFx.slotIndex(t, sl)
+            if (kotlin.math.abs(tempo - fxTempoPushed[i]) < 0.01f) continue
+            fxTempoPushed[i] = tempo
+            bridge.setFxParam(DjFx.engineTarget(t), sl, pi, DjFx.syncedValue(def.params[pi], tempo, st.beats))
+        }
+    }
+
+    // ================================================================ sampler
+    fun setSamplerGain(db: Float) {
+        val v = db.coerceIn(-40f, 6f)
+        edit { it.copy(sampler = it.sampler.copy(gainDb = v)) }
+        bridge.setSamplerGain(v)
+    }
+
+    fun setSamplerQuantize(q: Int) {
+        val v = q.coerceIn(0, 4)
+        edit { it.copy(sampler = it.sampler.copy(quantize = v)) }
+        setDrumGlobal("pad_quantize", v.toFloat())
+    }
+
+    fun setSamplerSyncMachine(on: Boolean) {
+        edit { it.copy(sampler = it.sampler.copy(syncMachine = on)) }
+        setDrumGlobal("sync_deck", if (on) 1f else 0f)
     }
 
     /** Tap tempo on a deck: the tapped tempo is the pitched one, the track keeps its original BPM. */
     fun tap(d: Int): Float? {
         val id = _loads.value.getOrNull(d)?.trackId ?: return null
         val bpm = taps[d].tap() ?: return null
-        val base = bpm / (1f + _state.value.decks[d].pitch)
+        val base = bpm / (1f + _live.value[d].effPitch.let { if (it != 0f) it else _state.value.decks[d].pitch })
         setTrackBpm(id, (Math.round(base * 10) / 10f))
         return bpm
     }
@@ -372,10 +626,12 @@ class DjController(
     /** Original tempo of the track on a deck, 0 when unknown. */
     fun trackBpm(d: Int): Float = entry(_loads.value.getOrNull(d)?.trackId)?.bpm ?: 0f
 
-    /** Current tempo of a deck (track BPM × pitch), 0 when unknown. */
+    /** Current tempo of a deck (track BPM × applied pitch, the master's while synced), 0 when unknown. */
     fun deckBpm(d: Int): Float {
         val b = entry(_loads.value.getOrNull(d)?.trackId)?.bpm ?: 0f
-        return if (b > 0f) b * (1f + _state.value.decks[d].pitch) else 0f
+        val l = _live.value.getOrNull(d)
+        val pitch = if (l != null && l.synced) l.effPitch else _state.value.decks[d].pitch
+        return if (b > 0f) b * (1f + pitch) else 0f
     }
 
     // ================================================================ loading
@@ -399,8 +655,8 @@ class DjController(
         dirty[d] = null
         deferredPlay[d] = 0L
         _loads.update { l -> l.toMutableList().also { it[d] = DeckLoad(e.id, e.title, e.artist, decoding = true, durationS = e.durationMs / 1000.0) } }
-        bridge.setParam(d, DjParam.BPM, e.bpm)
         edit { s -> s.copy(loaded = s.loaded.toMutableList().also { it[d] = e.id }) }
+        pushGrid(d)
         val marks = _state.value.marks[e.id] ?: DjTrackMarks()
         loadJobs[d] = scope.launch(io) {
             if (wasPlaying) delay(30)  // let the 4 ms pause ramp finish before the track is swapped
@@ -464,6 +720,7 @@ class DjController(
                             it.copy(progress = 1f, decoding = false, error = null, peaks = wave.peaks, peakCount = wave.peaks.size,
                                 sampleRate = wave.sampleRate.toFloat(), durationS = wave.frames / wave.sampleRate.toDouble())
                         }
+                        analyze(d, gen, e.id, h)  // only when this track was never analysed (or with an old version)
                     }
                 } finally { bridge.trackRelease(h) }
                 return
@@ -532,6 +789,7 @@ class DjController(
                     durationS = written / rate.toDouble(),
                     error = when { written == 0L -> "A faixa não tem áudio decodificável"; truncated -> "Faixa mais longa que o previsto: final cortado"; else -> null })
             }
+            if (written > 0) analyze(d, gen, e.id, handle)
         } catch (c: CancellationException) {
             part.delete()
             throw c
@@ -630,6 +888,8 @@ class DjController(
         const val DECKS = 2
         const val HOT_CUES = 8
         const val DUCK_DB = -12f
+        /** Analysis version (DjAnalysis kDjAnalysisVersion): older results are recomputed on load. */
+        const val ANALYSIS_VERSION = 1
         /** Audio under one jog turn (must match DjEngine::kFramesPerRevSeconds). */
         const val FRAMES_PER_REV_S = 1.8
         val PITCH_RANGES = floatArrayOf(0.08f, 0.16f, 0.5f)

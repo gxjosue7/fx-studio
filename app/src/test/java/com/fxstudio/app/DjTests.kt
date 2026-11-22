@@ -51,7 +51,8 @@ class FakeDjBridge(private val nowNs: () -> Long) : DjBridge {
     class Track(val path: String, val sr: Float, var frames: Long = 0, var finished: Boolean = false, var refs: Int = 1,
                 var cue: Double = 0.0, var hot: DoubleArray = DoubleArray(8) { -1.0 })
     class Deck(var track: Long = 0, var playing: Boolean = false, var pos: Double = 0.0, var cue: Double = 0.0,
-               val hot: DoubleArray = DoubleArray(8) { -1.0 }, var scratching: Boolean = false, var loop: Boolean = false)
+               val hot: DoubleArray = DoubleArray(8) { -1.0 }, var scratching: Boolean = false, var loop: Boolean = false,
+               var rolling: Boolean = false, var reverse: Boolean = false)
     val tracks = HashMap<Long, Track>()
     val decks = Array(2) { Deck() }
     val params = HashMap<Pair<Int, Int>, Float>()
@@ -107,22 +108,67 @@ class FakeDjBridge(private val nowNs: () -> Long) : DjBridge {
             DjCmd.HOT_DELETE -> d.hot[index] = -1.0
             DjCmd.SEEK -> d.pos = value
             DjCmd.JOG_TOUCH -> d.scratching = value > 0.5
+            DjCmd.ROLL_START -> d.rolling = true
+            DjCmd.ROLL_END -> d.rolling = false
+            DjCmd.REVERSE -> d.reverse = value > 0.5
         }
     }
     override fun pauseAll() { decks.forEach { it.playing = false }; commands += Triple(-1, DjCmd.PAUSE, 0.0) }
     override fun collect() { collects++ }
+    // sync emulation (tempo only): a follower takes the master's tempo
+    private fun p(deck: Int, id: Int) = params[deck to id] ?: 0f
+    fun effPitch(deck: Int): Float {
+        val m = (globals[DjParam.G_SYNC_MASTER] ?: 0f).toInt()
+        if (deck == m || p(deck, DjParam.SYNC) < 0.5f || p(deck, DjParam.BPM) <= 0f || p(m, DjParam.BPM) <= 0f) return p(deck, DjParam.PITCH)
+        return p(m, DjParam.BPM) * (1f + p(m, DjParam.PITCH)) / p(deck, DjParam.BPM) - 1f
+    }
     override fun state(deck: Int, out: DoubleArray) {
         val d = decks[deck]
         val t = tracks[d.track]
+        val synced = p(deck, DjParam.SYNC) > 0.5f && effPitch(deck) != p(deck, DjParam.PITCH)
         out[0] = d.pos
         out[1] = (t?.frames ?: 0) / (t?.sr?.toDouble() ?: 44100.0)
         out[2] = ((if (d.track != 0L) 1 else 0) or (if (d.playing) 2 else 0) or (if (t?.finished == true) 4 else 0) or
-            (if (d.scratching) 8 else 0) or (if (d.loop) 16 else 0)).toDouble()
+            (if (d.scratching) 8 else 0) or (if (d.loop) 16 else 0) or (if (synced) 64 else 0) or (if (d.rolling) 128 else 0) or
+            (if (d.reverse) 256 else 0)).toDouble()
         out[3] = d.cue; out[4] = -1.0; out[5] = -1.0
         out[6] = if (d.playing) 1.0 else 0.0
         out[7] = 0.0; out[8] = nowNs().toDouble(); out[9] = 0.0
         for (i in 0 until 8) out[10 + i] = d.hot[i]
+        if (out.size >= 22) {
+            val bpm = p(deck, DjParam.BPM)
+            out[18] = if (bpm > 0f && d.track != 0L) (d.pos - p(deck, DjParam.FIRST_BEAT)) * bpm / 60.0 else -1e9
+            out[19] = effPitch(deck).toDouble()
+            out[20] = -1.0; out[21] = 0.0
+        }
     }
+    // analysis / FX / recorder
+    var analysis: DoubleArray? = doubleArrayOf(126.5, 0.42, 0.9, 0.0, 126.5, 126.5, 4.0, 1.0)
+    var analyses = 0
+    override fun analyze(handle: Long, out: DoubleArray): Boolean {
+        analyses++
+        val a = analysis ?: return false
+        a.copyInto(out)
+        return true
+    }
+    val fx = HashMap<Pair<Int, Int>, Int>()
+    val fxOn = HashMap<Pair<Int, Int>, Boolean>()
+    val fxMix = HashMap<Pair<Int, Int>, Float>()
+    val fxParams = HashMap<Triple<Int, Int, Int>, Float>()
+    override fun setFx(target: Int, slot: Int, effect: Int): Boolean { fx[target to slot] = effect; return true }
+    override fun setFxEnabled(target: Int, slot: Int, on: Boolean) { fxOn[target to slot] = on }
+    override fun setFxMix(target: Int, slot: Int, mix: Float) { fxMix[target to slot] = mix }
+    override fun setFxParam(target: Int, slot: Int, param: Int, value: Float) { fxParams[Triple(target, slot, param)] = value }
+    var samplerDb = 0f
+    override fun setSamplerGain(db: Float) { samplerDb = db }
+    val rec = LongArray(6).also { it[4] = 48000 }
+    var recPath: String? = null
+    var recStartRc = 0
+    override fun recStart(path: String): Int { if (recStartRc != 0) return recStartRc; recPath = path; java.io.File(path).writeBytes(ByteArray(44)); rec[0] = 1; return 0 }
+    override fun recPause(on: Boolean) { rec[0] = if (on) 2 else 1 }
+    override fun recStop(): Long { rec[0] = 0; return rec[1] }
+    override fun recCancel() { rec[0] = 0; recPath?.let { java.io.File(it).delete() } }
+    override fun recStatus(out: LongArray) { rec.copyInto(out) }
     fun played(deck: Int) = commands.count { it.first == deck && it.second == DjCmd.PLAY }
 }
 

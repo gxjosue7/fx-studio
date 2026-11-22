@@ -92,6 +92,18 @@ class MainActivity : ComponentActivity() {
                 runCatching { filesPicker.launch(arrayOf("audio/*")) }
                     .onFailure { Toast.makeText(this, "Nenhum seletor de arquivos disponível", Toast.LENGTH_SHORT).show() }
             },
+            shareFile = { path ->
+                runCatching { startActivity(com.fxstudio.app.audio.RecordingExport.shareIntent(this, java.io.File(path))) }
+                    .onFailure { Toast.makeText(this, "Não foi possível compartilhar: ${it.message}", Toast.LENGTH_SHORT).show() }
+            },
+            saveToMusic = { path, done ->
+                lifecycleScope.launch {
+                    val r = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        com.fxstudio.app.audio.RecordingExport.saveToMusic(this@MainActivity, java.io.File(path))
+                    }
+                    done(r.fold({ "Salvo em Música/FX Studio" }, { "Não foi possível salvar: ${it.message}" }))
+                }
+            },
             pickFolder = { cb ->
                 afterFolderPick = cb
                 runCatching { folderPicker.launch(null) }

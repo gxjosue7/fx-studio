@@ -58,6 +58,10 @@ class UiActions(
     val pickAudioFiles: ((List<android.net.Uri>) -> Unit) -> Unit = {},
     /** System folder picker (DJ library, scanned recursively). */
     val pickFolder: ((android.net.Uri) -> Unit) -> Unit = {},
+    /** Share sheet for a file of the app (DJ mix recording). */
+    val shareFile: (String) -> Unit = {},
+    /** Copies a recording to the phone's Music folder; the callback gets a message to show. */
+    val saveToMusic: (String, (String) -> Unit) -> Unit = { _, _ -> },
 )
 
 /** Haptic helper honouring the user setting. */

@@ -639,7 +639,9 @@ void DjEngine::processBlock(float* outL, float* outR, int n) {
         int64_t now = 0;
         while (events_.pop(e)) {
             if (now == 0) now = clock_();
-            const bool silencing = e.cmd == kPause || e.cmd == kCueUp || (e.cmd == kJogTouch && e.value < 0.5);
+            // releases are never dropped (a lost "release" would leave a deck scratching / rolling / reversed)
+            const bool silencing = e.cmd == kPause || e.cmd == kCueUp || (e.cmd == kJogTouch && e.value < 0.5) || e.cmd == kRollEnd ||
+                                   (e.cmd == kReverse && e.value < 0.5);
             if (!silencing && now - e.ns > kMaxEventAgeNs) { stale_.fetch_add(1, std::memory_order_relaxed); continue; }
             handle(*decks_[e.deck], e);
         }

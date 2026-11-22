@@ -24,6 +24,7 @@ import com.fxstudio.app.MainActivity
 import com.fxstudio.app.R
 import com.fxstudio.app.engine.NativeEngine
 import com.fxstudio.app.graph
+import com.fxstudio.app.state.DjRecorder
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -146,6 +147,7 @@ class FxAudioService : LifecycleService() {
 
     /** Leaving the DJ source: decks paused (never resume by themselves) and the audio focus given back. */
     private fun leaveDj() {
+        runCatching { graph.djRecorder.stop() }  // the recording is finalised (never left half-written)
         runCatching { graph.dj.pauseAll() }
         runCatching { graph.djFocus.abandon() }
     }
@@ -193,7 +195,10 @@ class FxAudioService : LifecycleService() {
                     bypass = g.controller.globals.value.bypass,
                     drumMachineBpm = if (g.drums.playing.value) g.drums.state.value.seq.bpm.toInt() else 0,
                     drumVoices = g.drumPoll.value.voices,
-                    djText = if (source == SourceKind.DJ) g.dj.notificationText() else "",
+                    djText = if (source == SourceKind.DJ) g.dj.notificationText() + g.djRecorder.state.value.let { r ->
+                        if (r.state == DjRecorder.REC || r.state == DjRecorder.PAUSED)
+                            " · ● REC " + com.fxstudio.app.state.DjLibrary.time(r.seconds) + if (r.state == DjRecorder.PAUSED) " (pausa)" else "" else ""
+                    } else "",
                 )
                 if (content != lastContent) {
                     lastContent = content
