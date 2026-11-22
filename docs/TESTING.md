@@ -2,15 +2,26 @@
 
 | Camada | Onde roda | Status | Resultado |
 |---|---|---|---|
-| Suíte DSP C++ (`native-tests/`): 60 efeitos, pads, 45 instrumentos, Drum Machine, Drum FX, disparos involuntários | Host Linux x86-64 | ✅ executada | **4560 verificações, 0 falhas** |
-| Testes JVM de estado/presets/regras/Drums (`app/src/test`) | JVM | ✅ executados | **75/75 aprovados** |
+| Suíte DSP C++ (`native-tests/`): 60 efeitos, pads, 45 instrumentos, Drum Machine, Drum FX, disparos involuntários, DJ engine | Host Linux x86-64 | ✅ executada | **4657 verificações, 0 falhas** |
+| Testes JVM de estado/presets/regras/Drums/DJ (`app/src/test`) | JVM | ✅ executados | **104/104 aprovados** |
 | Renderização da UI com Robolectric (gráficos nativos), incluindo gestos | JVM | ✅ executados | telas renderizadas em `app/build/screenshots/` |
 | Compilação do APK debug (NDK, 3 ABIs) | Gradle | ✅ | gerado; 20 funções JNI de Drums exportadas |
 | Testes instrumentados (`app/src/androidTest`) | **Aparelho** | ⏳ pendente | compilam; precisam do Redmi via USB |
 | Modos I e D (Modo Independente / Drums) com Spotify + JBL | **Aparelho + JBL** | ⏳ pendente | protocolo em `VALIDACAO_REDMI.md` (aba Validação › I e D) |
+| DJ Mode com JBL (foco de áudio, segundo plano, interrupções, CPU, latência) | **Aparelho + JBL** | ⏳ pendente | roteiro em `VALIDACAO_REDMI.md` (seção DJ) |
 | Modos A/B/C (processar o áudio do Spotify) | **Aparelho + JBL** | ⏳ pendente | idem |
 
 Não há emulador neste ambiente (sem KVM). Nenhum resultado de aparelho foi simulado.
+
+## DJ Mode
+
+**Motor (host, `native-tests/dj_tests.inc`, 13 grupos):** posição exata a 44,1/48/96 kHz e precisão do pitch; independência bit a bit dos decks e curvas do crossfader; transporte, cue, hot cues, loops e beat jump sem cliques; EQ plano (±0,3 dB) e cortes (> 40 dB; médio > 30 dB), trim/fader/filtro; scratch, nudge e busca no jog; carregamento progressivo, buffering e fim da faixa; comandos velhos descartados e pausa geral; FX por deck sincronizados ao BPM do deck; concorrência; marcas salvas aplicadas ao instalar a faixa (inclusive com o motor parado). CPU: 2 decks + EQ + filtro + 4 FX de deck + 2 FX master a ~65× tempo real no host.
+
+**Controlador (JVM, `DjTests`, 23 testes, motor/decodificador/biblioteca falsos):** carregamento progressivo (deck recebe a faixa antes do fim da decodificação) e depois do cache; o carregamento mais recente vence e libera o anterior; deck tocando não é trocado sem confirmação; erro de decodificação/acesso; hot cues e cue persistidos e devolvidos ao motor no próximo carregamento; marcas de uma faixa nunca vão para a seguinte; PLAY durante a partida do motor é entregue uma vez (e descartado se velho); nada toca sem foco ou sem faixa; política de foco (temporária retoma só quem tocava, definitiva não retoma, duck −12 dB); fone desconectado pausa; jog; mixer chega ao motor e persiste; TAP grava o BPM sem o pitch; importação de arquivos/pasta sem duplicatas e remoção (libera permissões); restauração dos decks pausados; busca/ordenação; PCM/waveform; cache (LRU) e JSON.
+
+**Tela real (Robolectric, `DjUiTest`, 6 testes, paisagem 873×393 dp):** entrar inicia o motor mas não toca; PLAY/CUE no toque, jog (prato = scratch com toque/soltura, borda = sem toque), pad de hot cue, fader de canal, crossfader, tempo fader (para baixo = mais rápido) e knob de EQ chegam ao motor; biblioteca carrega no deck escolhido; **toques no painel da biblioteca não atravessam para os decks**; SAIR pausa, desliga o motor e devolve a aba anterior; screenshots `30-dj-mode` e `31-dj-biblioteca`.
+
+Bug encontrado por estes testes e corrigido antes de chegar ao aparelho: com a biblioteca vazia (ou na aba Pastas), toques no painel atravessavam para os controles de baixo (gravavam hot cue, davam PLAY, mexiam no jog). O teste falha sem a correção.
 
 ## Drums: os 14 testes obrigatórios
 

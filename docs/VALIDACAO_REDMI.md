@@ -32,6 +32,18 @@ Testes **reproduzíveis**, feitos dentro do app (aba **Validação**). Cada modo
 
 O Modo D só é aprovado com **todas** as medições aprovadas e todas as respostas boas. Spotify + Bluetooth só pode ser considerado validado depois deste teste no aparelho.
 
+## DJ Mode (roteiro manual; o modo "J" do Lab vem em uma próxima etapa)
+
+1. Spotify tocando na JBL. Abra a aba **DJ**: a tela deve girar para paisagem e o **Spotify deve pausar**. Anote se pausou.
+2. Biblioteca: **+ PASTA** com algumas músicas (MP3/M4A/FLAC). Carregue uma no **A** e outra no **B**. Anote o tempo até o waveform completo de uma faixa de ~4 min.
+3. Toque A e B **ao mesmo tempo** por 5 min: falhas, estalos ou cortes? Mexa em EQ (corte total do LOW), filtro, faders e crossfader durante a reprodução: algum clique?
+4. Jog: scratch com o deck tocando e parado; pitch bend na borda. Tempo fader ±8 %: o andamento muda sem estalos?
+5. CUE, hot cues (gravar, saltar, apagar com SHIFT), loops 1/4…32 batidas, beat jump. Feche e reabra o app: hot cues e cue continuam lá?
+6. **Segundo plano**: com A tocando, bloqueie a tela por 2 min e depois abra outro app por 1 min. A música deve continuar sem cortes.
+7. **Interrupções**: receba uma ligação (deve pausar e retomar depois); abra o Spotify e dê play (os decks devem pausar e não voltar sozinhos); desligue a JBL (os decks devem pausar, sem ir para o alto-falante).
+8. **SAIR**: decks pausados, notificação do motor some, orientação e aba anteriores de volta.
+9. Anote: latência percebida no CUE/PLAY pela JBL, aquecimento/bateria após 15 min, e qualquer travamento.
+
 ## Modo A — Captura paralela
 
 1. Aba **Efeitos** → fonte **Captura** → saída **Paralela** → **INICIAR CAPTURA** → autorize ("tela inteira").

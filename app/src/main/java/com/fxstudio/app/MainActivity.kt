@@ -2,6 +2,7 @@ package com.fxstudio.app
 
 import android.Manifest
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.media.audiofx.AudioEffect
 import android.media.projection.MediaProjectionConfig
@@ -17,6 +18,9 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.lifecycleScope
 import com.fxstudio.app.audio.FxAudioService
 import com.fxstudio.app.audio.SourceKind
@@ -26,17 +30,30 @@ import com.fxstudio.app.ui.Tab
 import com.fxstudio.app.ui.UiActions
 import com.fxstudio.app.ui.theme.FxTheme
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     private val navRequest = MutableStateFlow<Tab?>(null)
     private var afterPermissions: ((Boolean) -> Unit)? = null
     private var afterAudioPick: ((android.net.Uri) -> Unit)? = null
+    private var afterFilesPick: ((List<android.net.Uri>) -> Unit)? = null
+    private var afterFolderPick: ((android.net.Uri) -> Unit)? = null
 
     // Storage Access Framework: the user picks one audio file; no storage permission is needed.
     private val audioPicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri?.let { afterAudioPick?.invoke(it) }
         afterAudioPick = null
+    }
+
+    // DJ library: several files / a whole folder, still through the system picker (no storage permission).
+    private val filesPicker = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        if (uris.isNotEmpty()) afterFilesPick?.invoke(uris)
+        afterFilesPick = null
+    }
+    private val folderPicker = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        uri?.let { afterFolderPick?.invoke(it) }
+        afterFolderPick = null
     }
 
     private val projectionLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
@@ -70,14 +87,46 @@ class MainActivity : ComponentActivity() {
                 runCatching { audioPicker.launch(arrayOf("audio/*")) }
                     .onFailure { Toast.makeText(this, "Nenhum seletor de arquivos disponível", Toast.LENGTH_SHORT).show() }
             },
+            pickAudioFiles = { cb ->
+                afterFilesPick = cb
+                runCatching { filesPicker.launch(arrayOf("audio/*")) }
+                    .onFailure { Toast.makeText(this, "Nenhum seletor de arquivos disponível", Toast.LENGTH_SHORT).show() }
+            },
+            pickFolder = { cb ->
+                afterFolderPick = cb
+                runCatching { folderPicker.launch(null) }
+                    .onFailure { Toast.makeText(this, "Nenhum seletor de pastas disponível", Toast.LENGTH_SHORT).show() }
+            },
         )
         graph.requestPadsEngineHandler = { startSource(SourceKind.PADS) }
+        graph.requestDjEngineHandler = { startSource(SourceKind.DJ) }
         setContent { FxTheme { AppRoot(graph, actions, navRequest) } }
         lifecycleScope.launch {
-            graph.controller.settings.collect { s ->
-                if (s.keepScreenOn) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            // The screen stays on in the DJ Mode (a set must not lock the phone) or when the user asked for it.
+            combine(graph.controller.settings, graph.djVisible) { s, dj -> s.keepScreenOn || dj }.collect { on ->
+                if (on) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                 else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             }
+        }
+        lifecycleScope.launch { graph.djVisible.collect(::applyDjWindow) }
+    }
+
+    /**
+     * DJ Mode: landscape (either side, following the sensor) and immersive. On exit the orientation
+     * the app had before is restored. configChanges in the manifest keeps the Activity (and the
+     * audio/UI state) alive through the rotation.
+     */
+    private fun applyDjWindow(dj: Boolean) {
+        val bars = WindowCompat.getInsetsController(window, window.decorView)
+        if (dj) {
+            if (graph.orientationBeforeDj == null) graph.orientationBeforeDj = requestedOrientation
+            requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            bars.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            bars.hide(WindowInsetsCompat.Type.systemBars())
+        } else {
+            graph.orientationBeforeDj?.let { requestedOrientation = it }
+            graph.orientationBeforeDj = null
+            bars.show(WindowInsetsCompat.Type.systemBars())
         }
     }
 
@@ -141,6 +190,7 @@ class MainActivity : ComponentActivity() {
         when (kind) {
             SourceKind.PADS -> withNotificationPermission { FxAudioService.start(this, SourceKind.PADS) }
             SourceKind.TEST -> withNotificationPermission { FxAudioService.start(this, SourceKind.TEST) }
+            SourceKind.DJ -> withNotificationPermission { FxAudioService.start(this, SourceKind.DJ) }
             SourceKind.MIC -> withMicPermission { ok ->
                 if (ok) FxAudioService.start(this, SourceKind.MIC)
                 else Toast.makeText(this, "Permissão de microfone necessária", Toast.LENGTH_SHORT).show()

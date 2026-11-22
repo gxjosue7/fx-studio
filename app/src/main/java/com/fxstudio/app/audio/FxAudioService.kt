@@ -36,7 +36,8 @@ enum class SourceKind(val label: String) {
     PADS("Modo Independente"),
     TEST("Sinal de teste interno"),
     CAPTURE("Captura de outros apps"),
-    MIC("Microfone");
+    MIC("Microfone"),
+    DJ("DJ Mode");
 
     /** Only these sources need the RECORD_AUDIO permission. */
     val needsMicrophone: Boolean get() = this == CAPTURE || this == MIC
@@ -85,10 +86,11 @@ class FxAudioService : LifecycleService() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         super.onStartCommand(intent, flags, startId)
         when (intent?.action) {
-            ACTION_STOP -> { stopDrumMachine(); releaseCurrent(); AudioRuntime.update(RuntimeState()); stopSelfCompat() }
+            ACTION_STOP -> { stopDrumMachine(); leaveDj(); releaseCurrent(); AudioRuntime.update(RuntimeState()); stopSelfCompat() }
             ACTION_ALL_OFF -> {
                 graph.controller.allOff(); graph.controller.padsAllOff()
                 graph.drums.stop(); graph.drums.stopAll()  // drum machine and drum pads too
+                graph.dj.pauseAll()
             }
             ACTION_START -> handleStart(intent)
         }
@@ -97,6 +99,8 @@ class FxAudioService : LifecycleService() {
 
     private fun handleStart(intent: Intent) {
         val src = SourceKind.valueOf(intent.getStringExtra(EXTRA_SOURCE) ?: SourceKind.PADS.name)
+        if (source == SourceKind.DJ && src != SourceKind.DJ) leaveDj()
+        if (src == SourceKind.DJ) stopDrumMachine()  // the DJ source does not render the drums: never leave them "playing" silently
         releaseCurrent()
         source = src
         var types = ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
@@ -121,8 +125,10 @@ class FxAudioService : LifecycleService() {
             SourceKind.TEST -> startNative(NativeEngine.SOURCE_TEST)
             SourceKind.MIC -> startNative(NativeEngine.SOURCE_MIC)
             SourceKind.CAPTURE -> startCapture(intent)
+            SourceKind.DJ -> startDj()
         }
         if (error != null) {
+            if (src == SourceKind.DJ) leaveDj()
             releaseCurrent()
             AudioRuntime.update(RuntimeState(error = error))
             stopSelfCompat()
@@ -130,6 +136,18 @@ class FxAudioService : LifecycleService() {
             AudioRuntime.update(RuntimeState(running = true, source = src, startedAtMs = System.currentTimeMillis()))
             startSync()
         }
+    }
+
+    /** DJ Mode: takes the audio focus (Spotify pauses) and starts the two-deck engine. */
+    private fun startDj(): String? {
+        if (!graph.djFocus.request()) return "Outro app está usando o áudio agora (ligação em andamento?). Tente de novo em seguida."
+        return startNative(NativeEngine.SOURCE_DJ)
+    }
+
+    /** Leaving the DJ source: decks paused (never resume by themselves) and the audio focus given back. */
+    private fun leaveDj() {
+        runCatching { graph.dj.pauseAll() }
+        runCatching { graph.djFocus.abandon() }
     }
 
     private fun startNative(source: Int): String? {
@@ -175,6 +193,7 @@ class FxAudioService : LifecycleService() {
                     bypass = g.controller.globals.value.bypass,
                     drumMachineBpm = if (g.drums.playing.value) g.drums.state.value.seq.bpm.toInt() else 0,
                     drumVoices = g.drumPoll.value.voices,
+                    djText = if (source == SourceKind.DJ) g.dj.notificationText() else "",
                 )
                 if (content != lastContent) {
                     lastContent = content
@@ -193,6 +212,7 @@ class FxAudioService : LifecycleService() {
     /** Engine died: release, tell the UI, leave a dismissible notice and stop the foreground service. */
     private fun fail(reason: String) {
         stopDrumMachine()
+        if (source == SourceKind.DJ) leaveDj()
         releaseCurrent()
         AudioRuntime.update(RuntimeState(running = false, error = reason))
         postStoppedNotice(reason)
@@ -219,6 +239,7 @@ class FxAudioService : LifecycleService() {
 
     override fun onDestroy() {
         stopDrumMachine()
+        if (source == SourceKind.DJ) leaveDj()
         releaseCurrent()
         if (AudioRuntime.state.value.running) AudioRuntime.update(RuntimeState(running = false))
         super.onDestroy()

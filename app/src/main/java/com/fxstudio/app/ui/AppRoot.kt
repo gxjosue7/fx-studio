@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.Science
@@ -19,6 +20,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -39,6 +41,7 @@ enum class Tab(val label: String, val icon: ImageVector) {
     RACK("Efeitos", Icons.Rounded.GraphicEq),
     PRESETS("Presets", Icons.Rounded.LibraryMusic),
     DIRECT("Direto", Icons.Rounded.Tune),
+    DJ("DJ", Icons.Rounded.Album),
     LAB("Validação", Icons.Rounded.Science),
 }
 
@@ -51,6 +54,10 @@ class UiActions(
     val openSpotify: () -> Unit,
     /** Opens the system file picker for one audio file (drum sample import). */
     val pickAudio: ((android.net.Uri) -> Unit) -> Unit = {},
+    /** System picker, several audio files (DJ library). */
+    val pickAudioFiles: ((List<android.net.Uri>) -> Unit) -> Unit = {},
+    /** System folder picker (DJ library, scanned recursively). */
+    val pickFolder: ((android.net.Uri) -> Unit) -> Unit = {},
 )
 
 /** Haptic helper honouring the user setting. */
@@ -64,13 +71,23 @@ val LocalHaptics = staticCompositionLocalOf { Haptics(false) {} }
 @Composable
 fun AppRoot(graph: AppGraph, actions: UiActions, navRequest: MutableStateFlow<Tab?>) {
     var tab by rememberSaveable { mutableStateOf(Tab.RACK) }
+    var beforeDj by rememberSaveable { mutableStateOf(Tab.RACK) }
     val req by navRequest.collectAsState()
-    LaunchedEffect(req) { req?.let { tab = it; navRequest.value = null } }
+    LaunchedEffect(req) { req?.let { if (it == Tab.DJ && tab != Tab.DJ) beforeDj = tab; tab = it; navRequest.value = null } }
+    // The DJ Mode is landscape and full screen: MainActivity follows this flag (orientation, system bars).
+    DisposableEffect(tab) {
+        graph.djVisible.value = tab == Tab.DJ
+        onDispose { }
+    }
     val settings by graph.controller.settings.collectAsState()
     val view = LocalView.current
     val haptics = remember(settings.haptics) { Haptics(settings.haptics) { view.performHapticFeedback(it) } }
 
     CompositionLocalProvider(LocalHaptics provides haptics) {
+        if (tab == Tab.DJ) {
+            DjScreen(graph, actions, onExit = { tab = if (beforeDj == Tab.DJ) Tab.RACK else beforeDj })
+            return@CompositionLocalProvider
+        }
         Scaffold(
             containerColor = Fx.Bg,
             bottomBar = {
@@ -78,7 +95,7 @@ fun AppRoot(graph: AppGraph, actions: UiActions, navRequest: MutableStateFlow<Ta
                     Tab.entries.forEach { t ->
                         NavigationBarItem(
                             selected = tab == t,
-                            onClick = { tab = t; haptics.tick() },
+                            onClick = { if (t == Tab.DJ) beforeDj = tab; tab = t; haptics.tick() },
                             icon = { Icon(t.icon, null) },
                             label = { Text(t.label) },
                             colors = NavigationBarItemDefaults.colors(
@@ -98,6 +115,7 @@ fun AppRoot(graph: AppGraph, actions: UiActions, navRequest: MutableStateFlow<Ta
                         Tab.PRESETS -> PresetsScreen(graph)
                         Tab.DIRECT -> DirectScreen(graph, actions)
                         Tab.LAB -> LabScreen(graph, actions)
+                        Tab.DJ -> {}
                     }
                 }
             }

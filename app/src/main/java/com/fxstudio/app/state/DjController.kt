@@ -1,0 +1,640 @@
+package com.fxstudio.app.state
+
+import com.fxstudio.app.audio.TrackDecoder
+import com.fxstudio.app.audio.TrackSink
+import com.fxstudio.app.audio.WaveformBuilder
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlin.coroutines.CoroutineContext
+
+/** Access to the user's files through the Storage Access Framework (fake in JVM tests). */
+interface DjLibrarySource {
+    /** Keeps read access across reboots (persistable URI permission). */
+    fun takePermission(uri: String, tree: Boolean): Boolean = true
+    fun releasePermission(uri: String) {}
+    /** Metadata of one audio document; null if it cannot be read. */
+    suspend fun describe(uri: String, folder: String?): DjTrackEntry?
+    /** Audio documents under a folder (tree URI), recursively. */
+    suspend fun listTree(tree: String, limit: Int): List<String> = emptyList()
+}
+
+/**
+ * State and actions of the DJ Mode: library, the two decks (loading, transport, marks), mixer,
+ * crossfader and audio focus. Every engine call is thread-safe (atomics and timestamped events on the
+ * native side), so actions may come from the UI thread and loads run on IO.
+ */
+class DjController(
+    private val bridge: DjBridge,
+    initial: DjState,
+    private val persist: (DjState) -> Unit,
+    private val decoder: TrackDecoder,
+    private val library: DjLibrarySource,
+    private val cache: DjCache,
+    private val scope: CoroutineScope,
+    private val io: CoroutineContext = Dispatchers.IO,
+    /** Asks for audio focus (pauses Spotify). False: another app holds the audio (a call). */
+    private val requestFocus: () -> Boolean = { true },
+    /** True while the audio engine runs with the DJ source. */
+    private val engineRunning: () -> Boolean = { true },
+    /** Starts the audio engine with the DJ source (foreground service). */
+    private val startEngine: () -> Unit = {},
+    private val nanoClock: () -> Long = System::nanoTime,
+    private val clock: () -> Long = System::currentTimeMillis,
+) {
+    private val lock = Any()
+    private val _state = MutableStateFlow(normalize(initial))
+    val state: StateFlow<DjState> = _state.asStateFlow()
+    private val _loads = MutableStateFlow(List(DECKS) { DeckLoad() })
+    val loads: StateFlow<List<DeckLoad>> = _loads.asStateFlow()
+    private val _live = MutableStateFlow(List(DECKS) { DeckLive() })
+    val live: StateFlow<List<DeckLive>> = _live.asStateFlow()
+    private val _import = MutableStateFlow<DjImport?>(null)
+    val import: StateFlow<DjImport?> = _import.asStateFlow()
+    private val _message = MutableStateFlow<String?>(null)
+    /** Short notice for the UI (snackbar); cleared with [consumeMessage]. */
+    val message: StateFlow<String?> = _message.asStateFlow()
+    private val _ducked = MutableStateFlow(false)
+    val ducked: StateFlow<Boolean> = _ducked.asStateFlow()
+
+    private val loadJobs = arrayOfNulls<Job>(DECKS)
+    private val loadGen = LongArray(DECKS)
+    private val counted = BooleanArray(DECKS)
+    private val deferredPlay = LongArray(DECKS)  // nanoTime of a PLAY pressed while the engine was starting
+    private class Dirty(val trackId: String, val atNs: Long)
+    private val dirty = arrayOfNulls<Dirty>(DECKS)
+    private var resumeAfterFocus = emptySet<Int>()
+    private val taps = Array(DECKS) { TapTempo(clock) }
+    private val importMutex = Mutex()
+    private val buf = DoubleArray(18)
+    private var restored = false
+
+    init {
+        cache.clearParts()
+        pushAll()
+    }
+
+    // ================================================================ state
+    private fun normalize(s: DjState): DjState {
+        val decks = (s.decks + List(DECKS) { DjDeckSettings() }).take(DECKS)
+        val loaded = (s.loaded + List(DECKS) { null }).take(DECKS)
+        val marks = s.marks.mapValues { (_, m) -> m.copy(hotCues = (m.hotCues + List(HOT_CUES) { -1.0 }).take(HOT_CUES)) }
+        return s.copy(decks = decks, loaded = loaded, marks = marks, crossfaderCurve = s.crossfaderCurve.coerceIn(0, 2))
+    }
+
+    private fun edit(f: (DjState) -> DjState) {
+        val n: DjState
+        synchronized(lock) {
+            val old = _state.value
+            n = f(old)
+            if (n == old) return
+            _state.value = n
+        }
+        persist(n)
+    }
+
+    fun entry(id: String?): DjTrackEntry? = id?.let { i -> _state.value.library.firstOrNull { it.id == i } }
+
+    fun consumeMessage() { _message.value = null }
+    private fun notice(text: String) { _message.value = text }
+
+    // ================================================================ engine sync
+    /** Sends every mixer value (process start; the native values live as long as the process). */
+    fun pushAll() {
+        val s = _state.value
+        for (d in 0 until DECKS) pushDeck(d, s.decks[d])
+        bridge.setGlobal(DjParam.G_CROSSFADER, s.crossfader)
+        bridge.setGlobal(DjParam.G_CURVE, s.crossfaderCurve.toFloat())
+        pushMaster()
+        for (d in 0 until DECKS) bridge.setParam(d, DjParam.BPM, entry(_loads.value[d].trackId)?.bpm ?: 0f)
+    }
+
+    private fun pushDeck(d: Int, k: DjDeckSettings) {
+        bridge.setParam(d, DjParam.PITCH, k.pitch)
+        bridge.setParam(d, DjParam.TRIM, k.trimDb)
+        bridge.setParam(d, DjParam.EQ_LOW, k.eqLow)
+        bridge.setParam(d, DjParam.EQ_MID, k.eqMid)
+        bridge.setParam(d, DjParam.EQ_HIGH, k.eqHigh)
+        bridge.setParam(d, DjParam.FILTER, k.filter)
+        bridge.setParam(d, DjParam.FADER, k.fader)
+        bridge.setParam(d, DjParam.XF_ASSIGN, k.assign(d).toFloat())
+    }
+
+    private fun pushMaster() = bridge.setGlobal(DjParam.G_MASTER, _state.value.masterDb + if (_ducked.value) DUCK_DB else 0f)
+
+    // ================================================================ mixer
+    private fun deck(d: Int, f: (DjDeckSettings) -> DjDeckSettings) {
+        if (d !in 0 until DECKS) return
+        var changed: DjDeckSettings? = null
+        edit { s ->
+            val n = f(s.decks[d])
+            changed = n
+            s.copy(decks = s.decks.toMutableList().also { it[d] = n })
+        }
+        changed?.let { pushDeck(d, it) }
+    }
+
+    fun setPitch(d: Int, v: Float) = deck(d) { it.copy(pitch = v.coerceIn(-it.pitchRange, it.pitchRange)) }
+    fun resetPitch(d: Int) = deck(d) { it.copy(pitch = 0f) }
+    /** Fader range ±8 %, ±16 % or ±50 % (the pitch is clamped to the new range). */
+    fun setPitchRange(d: Int, r: Float) = deck(d) { it.copy(pitchRange = r, pitch = it.pitch.coerceIn(-r, r)) }
+    fun cyclePitchRange(d: Int) = _state.value.decks.getOrNull(d)?.let { k ->
+        val i = PITCH_RANGES.indexOfFirst { kotlin.math.abs(it - k.pitchRange) < 1e-4f }
+        setPitchRange(d, PITCH_RANGES[(i + 1).mod(PITCH_RANGES.size)])
+    }
+    fun setTrim(d: Int, db: Float) = deck(d) { it.copy(trimDb = db.coerceIn(-24f, 12f)) }
+    /** band: 0 low, 1 mid, 2 high; -1 = kill … 0 flat … +1 = +6 dB. */
+    fun setEq(d: Int, band: Int, v: Float) = deck(d) {
+        val x = v.coerceIn(-1f, 1f)
+        when (band) { 0 -> it.copy(eqLow = x); 1 -> it.copy(eqMid = x); else -> it.copy(eqHigh = x) }
+    }
+    fun setFilter(d: Int, v: Float) = deck(d) { it.copy(filter = v.coerceIn(-1f, 1f)) }
+    fun setFader(d: Int, v: Float) = deck(d) { it.copy(fader = v.coerceIn(0f, 1f)) }
+    fun setXfAssign(d: Int, a: Int) = deck(d) { it.copy(xfAssign = a.coerceIn(0, 2)) }
+
+    fun setCrossfader(v: Float) {
+        val x = v.coerceIn(-1f, 1f)
+        edit { it.copy(crossfader = x) }
+        bridge.setGlobal(DjParam.G_CROSSFADER, x)
+    }
+
+    fun setCurve(c: Int) {
+        val x = c.coerceIn(0, 2)
+        edit { it.copy(crossfaderCurve = x) }
+        bridge.setGlobal(DjParam.G_CURVE, x.toFloat())
+    }
+
+    fun setMasterDb(db: Float) {
+        edit { it.copy(masterDb = db.coerceIn(-24f, 6f)) }
+        pushMaster()
+    }
+
+    // ================================================================ live state
+    /** Reads both decks from the engine and frees retired tracks (UI thread, 20 Hz while visible). */
+    fun poll() {
+        bridge.collect()
+        val l = List(DECKS) { fresh(it) }
+        _live.value = l
+        for (d in 0 until DECKS) syncMarks(d, l[d])
+    }
+
+    fun fresh(d: Int): DeckLive = synchronized(buf) { bridge.state(d, buf); DeckLive.from(buf) }
+
+    /** Position for drawing (once per frame): the engine snapshot extrapolated to now. */
+    fun position(d: Int): Double = synchronized(buf) {
+        bridge.state(d, buf)
+        val pos = buf[0]
+        val flags = buf[2].toInt()
+        val playing = flags and 2 != 0 && flags and 8 == 0
+        if (!playing || buf[8] <= 0.0) return pos
+        val dt = ((nanoClock() - buf[8].toLong()) / 1e9).coerceIn(0.0, 0.08)
+        (pos + dt * buf[6]).coerceAtMost(buf[1])
+    }
+
+    private fun markDirty(d: Int) {
+        val id = _loads.value[d].trackId ?: return
+        dirty[d] = Dirty(id, nanoClock())
+    }
+
+    /**
+     * Cue / hot cues are changed by the engine (they are taken at the exact playing position); the
+     * controller copies them into the library once a snapshot newer than the user action arrives.
+     */
+    private fun syncMarks(d: Int, l: DeckLive) {
+        val dt = dirty[d] ?: return
+        if (_loads.value[d].trackId != dt.trackId) { dirty[d] = null; return }
+        if (l.stampNs <= dt.atNs + MARK_SETTLE_NS) return
+        dirty[d] = null
+        val m = DjTrackMarks(l.cue, l.hotCues)
+        edit { s -> if (s.marks[dt.trackId] == m) s else s.copy(marks = s.marks + (dt.trackId to m)) }
+    }
+
+    // ================================================================ transport
+    private fun loaded(d: Int) = d in 0 until DECKS && _loads.value[d].trackId != null
+
+    /** Focus + running engine before anything audible. Starts the engine if needed (returns false then). */
+    private fun ready(d: Int, deferPlay: Boolean = false): Boolean {
+        if (!loaded(d)) return false
+        if (!requestFocus()) { notice("O áudio está ocupado por outro app (ligação em andamento?)"); return false }
+        if (!engineRunning()) {
+            if (deferPlay) deferredPlay[d] = nanoClock()
+            startEngine()
+            return false
+        }
+        return true
+    }
+
+    fun play(d: Int) {
+        if (!ready(d, deferPlay = true)) { if (deferredPlay[d] != 0L) countPlay(d); return }
+        bridge.command(d, DjCmd.PLAY)
+        countPlay(d)
+    }
+
+    fun pause(d: Int) {
+        if (d !in 0 until DECKS) return
+        deferredPlay[d] = 0L
+        bridge.command(d, DjCmd.PAUSE)
+    }
+
+    fun playPause(d: Int) { if (fresh(d).playing || deferredPlay[d] != 0L) pause(d) else play(d) }
+
+    /** CDJ cue: paused → sets the cue here and previews while held; playing → back to the cue, paused. */
+    fun cueDown(d: Int) {
+        if (!ready(d)) return
+        val l = fresh(d)
+        bridge.command(d, DjCmd.CUE_DOWN)
+        if (!l.playing) markDirty(d)
+    }
+
+    fun cueUp(d: Int) { if (d in 0 until DECKS) bridge.command(d, DjCmd.CUE_UP) }
+
+    /** Empty pad: stores a hot cue at the playing position. Set pad: jumps there and plays. */
+    fun hotCue(d: Int, i: Int) {
+        if (!loaded(d) || i !in 0 until HOT_CUES) return
+        if (fresh(d).hotCues[i] < 0) {
+            bridge.command(d, DjCmd.HOT_SET, i)
+            markDirty(d)
+        } else if (ready(d)) {
+            bridge.command(d, DjCmd.HOT_JUMP, i)
+            countPlay(d)
+        }
+    }
+
+    fun deleteHotCue(d: Int, i: Int) {
+        if (!loaded(d) || i !in 0 until HOT_CUES) return
+        bridge.command(d, DjCmd.HOT_DELETE, i)
+        markDirty(d)
+    }
+
+    fun seek(d: Int, seconds: Double) { if (loaded(d)) bridge.command(d, DjCmd.SEEK, 0, seconds.coerceAtLeast(0.0)) }
+    fun loopIn(d: Int) { if (loaded(d)) bridge.command(d, DjCmd.LOOP_IN) }
+    fun loopOut(d: Int) { if (loaded(d)) bridge.command(d, DjCmd.LOOP_OUT) }
+    fun loopExit(d: Int) { if (loaded(d)) bridge.command(d, DjCmd.LOOP_EXIT) }
+    fun reloop(d: Int) { if (loaded(d)) bridge.command(d, DjCmd.RELOOP) }
+    fun autoLoop(d: Int, beats: Double) { if (loaded(d)) bridge.command(d, DjCmd.AUTO_LOOP, 0, beats) }
+    fun beatJump(d: Int, beats: Double) { if (loaded(d)) bridge.command(d, DjCmd.BEAT_JUMP, 0, beats) }
+
+    /** Platter touched (scratch) / released. */
+    fun jogTouch(d: Int, on: Boolean) {
+        if (!loaded(d)) return
+        if (on && !ready(d)) return
+        bridge.command(d, DjCmd.JOG_TOUCH, 0, if (on) 1.0 else 0.0)
+    }
+
+    /** Jog turned by [revolutions] (scratch while touched, pitch bend on the rim while playing, scrub when paused). */
+    fun jogMove(d: Int, revolutions: Double) {
+        if (loaded(d) && revolutions.isFinite() && revolutions != 0.0) bridge.command(d, DjCmd.JOG_MOVE, 0, revolutions)
+    }
+
+    fun pauseAll() {
+        deferredPlay.fill(0L)
+        bridge.pauseAll()
+    }
+
+    /** The DJ source just started: PLAY pressed while it was starting is delivered now (if recent). */
+    fun onEngineStarted() {
+        val now = nanoClock()
+        for (d in 0 until DECKS) {
+            val t = deferredPlay[d]
+            deferredPlay[d] = 0L
+            if (t != 0L && now - t < DEFER_MAX_NS && loaded(d)) bridge.command(d, DjCmd.PLAY)
+        }
+    }
+
+    /** Headphones / Bluetooth disconnected: never jump to the phone speaker playing. */
+    fun onBecomingNoisy() {
+        if ((0 until DECKS).any { fresh(it).playing }) {
+            pauseAll()
+            notice("Saída de áudio desconectada: decks pausados")
+        }
+    }
+
+    /** Audio focus changes (see [DjFocusPolicy]). */
+    fun onFocusChange(change: Int) {
+        for (a in DjFocusPolicy.onChange(change, _ducked.value)) when (a) {
+            is DjFocusPolicy.Action.Pause -> {
+                val playing = (0 until DECKS).filter { fresh(it).playing || deferredPlay[it] != 0L }.toSet()
+                resumeAfterFocus = if (a.remember) playing else emptySet()
+                if (playing.isNotEmpty()) {
+                    pauseAll()
+                    notice(if (a.remember) "Interrupção (ligação/aviso): decks pausados" else "Outro app começou a tocar: decks pausados")
+                }
+            }
+            DjFocusPolicy.Action.Resume -> {
+                val r = resumeAfterFocus
+                resumeAfterFocus = emptySet()
+                if (engineRunning()) for (d in r) if (loaded(d)) bridge.command(d, DjCmd.PLAY)
+            }
+            is DjFocusPolicy.Action.Duck -> { _ducked.value = a.on; pushMaster() }
+            DjFocusPolicy.Action.None -> {}
+        }
+    }
+
+    private fun countPlay(d: Int) {
+        if (counted[d]) return
+        val id = _loads.value[d].trackId ?: return
+        counted[d] = true
+        val now = clock()
+        edit { s ->
+            s.copy(
+                history = (listOf(id) + s.history.filter { it != id }).take(DjLibrary.MAX_HISTORY),
+                library = s.library.map { if (it.id == id) it.copy(playCount = it.playCount + 1, lastPlayedAt = now) else it },
+            )
+        }
+    }
+
+    // ================================================================ tempo
+    fun setTrackBpm(id: String, bpm: Float) {
+        val b = if (bpm in 40f..250f) bpm else 0f
+        edit { s -> s.copy(library = s.library.map { if (it.id == id) it.copy(bpm = b) else it }) }
+        for (d in 0 until DECKS) if (_loads.value[d].trackId == id) bridge.setParam(d, DjParam.BPM, b)
+    }
+
+    /** Tap tempo on a deck: the tapped tempo is the pitched one, the track keeps its original BPM. */
+    fun tap(d: Int): Float? {
+        val id = _loads.value.getOrNull(d)?.trackId ?: return null
+        val bpm = taps[d].tap() ?: return null
+        val base = bpm / (1f + _state.value.decks[d].pitch)
+        setTrackBpm(id, (Math.round(base * 10) / 10f))
+        return bpm
+    }
+
+    /** Original tempo of the track on a deck, 0 when unknown. */
+    fun trackBpm(d: Int): Float = entry(_loads.value.getOrNull(d)?.trackId)?.bpm ?: 0f
+
+    /** Current tempo of a deck (track BPM × pitch), 0 when unknown. */
+    fun deckBpm(d: Int): Float {
+        val b = entry(_loads.value.getOrNull(d)?.trackId)?.bpm ?: 0f
+        return if (b > 0f) b * (1f + _state.value.decks[d].pitch) else 0f
+    }
+
+    // ================================================================ loading
+    /**
+     * Loads a library track on a deck. A playing deck is never replaced unless [force] (the UI asks
+     * first). Cached tracks load instantly; others are decoded in the background and can be played
+     * while decoding (the deck reports "buffering" if the playhead reaches the decoded end).
+     */
+    fun load(d: Int, trackId: String, force: Boolean = false): Boolean {
+        if (d !in 0 until DECKS) return false
+        val e = entry(trackId) ?: return false
+        val wasPlaying = fresh(d).playing
+        if (wasPlaying && !force) return false
+        if (wasPlaying) bridge.command(d, DjCmd.PAUSE)
+        val gen: Long
+        synchronized(lock) {
+            loadJobs[d]?.cancel()
+            gen = ++loadGen[d]
+        }
+        counted[d] = false
+        dirty[d] = null
+        deferredPlay[d] = 0L
+        _loads.update { l -> l.toMutableList().also { it[d] = DeckLoad(e.id, e.title, e.artist, decoding = true, durationS = e.durationMs / 1000.0) } }
+        bridge.setParam(d, DjParam.BPM, e.bpm)
+        edit { s -> s.copy(loaded = s.loaded.toMutableList().also { it[d] = e.id }) }
+        val marks = _state.value.marks[e.id] ?: DjTrackMarks()
+        loadJobs[d] = scope.launch(io) {
+            if (wasPlaying) delay(30)  // let the 4 ms pause ramp finish before the track is swapped
+            runLoad(d, gen, e, marks)
+        }
+        return true
+    }
+
+    fun eject(d: Int, force: Boolean = false): Boolean {
+        if (d !in 0 until DECKS) return false
+        if (fresh(d).playing && !force) return false
+        synchronized(lock) {
+            loadJobs[d]?.cancel()
+            loadGen[d]++
+            bridge.load(d, 0L)
+        }
+        dirty[d] = null
+        deferredPlay[d] = 0L
+        _loads.update { l -> l.toMutableList().also { it[d] = DeckLoad() } }
+        edit { s -> s.copy(loaded = s.loaded.toMutableList().also { it[d] = null }) }
+        return true
+    }
+
+    /** Puts back the tracks that were on the decks (paused, at the start): first entry in the DJ Mode. */
+    fun restoreDecks() {
+        if (restored) return
+        restored = true
+        val s = _state.value
+        for (d in 0 until DECKS) {
+            val id = s.loaded[d] ?: continue
+            if (_loads.value[d].trackId == null && entry(id) != null) load(d, id)
+        }
+    }
+
+    /** Installs [handle] on the deck only if this load is still the current one (a newer load wins). */
+    private fun install(d: Int, gen: Long, handle: Long): Boolean = synchronized(lock) {
+        if (loadGen[d] != gen) return false
+        bridge.load(d, handle)
+        true
+    }
+
+    private fun publish(d: Int, gen: Long, f: (DeckLoad) -> DeckLoad) {
+        if (loadGen[d] != gen) return
+        _loads.update { l -> l.toMutableList().also { it[d] = f(it[d]) } }
+    }
+
+    private fun hotArray(m: DjTrackMarks) = DoubleArray(HOT_CUES) { m.hotCues.getOrElse(it) { -1.0 } }
+
+    private suspend fun runLoad(d: Int, gen: Long, e: DjTrackEntry, marks: DjTrackMarks) {
+        val key = DjLibrary.cacheKey(e)
+        // ---- cache hit: instant ----
+        val wave = if (cache.pcm(key).exists()) cache.readWave(key) else null
+        if (wave != null) {
+            val h = bridge.trackOpen(cache.pcm(key).path)
+            if (h != 0L) {
+                try {
+                    bridge.trackSetMarks(h, marks.cue, hotArray(marks))
+                    if (install(d, gen, h)) {
+                        cache.touch(key)
+                        publish(d, gen) {
+                            it.copy(progress = 1f, decoding = false, error = null, peaks = wave.peaks, peakCount = wave.peaks.size,
+                                sampleRate = wave.sampleRate.toFloat(), durationS = wave.frames / wave.sampleRate.toDouble())
+                        }
+                    }
+                } finally { bridge.trackRelease(h) }
+                return
+            }
+            cache.delete(key)  // invalid / truncated cache: decode again
+        }
+        // ---- decode (progressive) ----
+        val part = cache.part(key, nanoClock())
+        var handle = 0L
+        var written = 0L
+        var truncated = false
+        var rate = 44100
+        var lastPublish = 0L
+        val wb = WaveformBuilder()
+        val expected = { r: Int -> if (e.durationMs > 0) e.durationMs / 1000.0 * r else 0.0 }
+        try {
+            val sink = object : TrackSink {
+                override fun begin(sampleRate: Int, capacityFrames: Long): Boolean {
+                    rate = sampleRate
+                    val need = capacityFrames * 4 + 32L * 1024 * 1024
+                    if (cache.dir.apply { mkdirs() }.usableSpace in 1 until need) {
+                        publish(d, gen) { it.copy(decoding = false, error = "Espaço insuficiente para carregar a faixa") }
+                        return false
+                    }
+                    handle = bridge.trackCreate(part.path, sampleRate.toFloat(), capacityFrames)
+                    if (handle == 0L) return false
+                    bridge.trackSetMarks(handle, marks.cue, hotArray(marks))
+                    if (!install(d, gen, handle)) return false
+                    publish(d, gen) { it.copy(sampleRate = sampleRate.toFloat()) }
+                    return true
+                }
+
+                override fun write(stereo: ShortArray, frames: Int) {
+                    if (handle == 0L) return
+                    val w = bridge.trackAppend(handle, stereo, frames)
+                    if (w < frames) truncated = true
+                    if (w > 0) { wb.add(stereo, w); written += w }
+                    val now = nanoClock()
+                    if (now - lastPublish > PUBLISH_NS) {
+                        lastPublish = now
+                        val exp = expected(rate)
+                        val peaks = wb.snapshot()
+                        publish(d, gen) {
+                            it.copy(progress = if (exp > 0) (written / exp).toFloat().coerceIn(0f, 0.99f) else 0f, peaks = peaks, peakCount = peaks.size,
+                                durationS = maxOf(it.durationS, written / rate.toDouble()))
+                        }
+                    }
+                }
+            }
+            val r = decoder.decode(e.uri, sink)
+            if (handle == 0L) {
+                publish(d, gen) { if (it.error != null) it else it.copy(decoding = false, error = "Não foi possível preparar a faixa") }
+                part.delete()
+                return
+            }
+            wb.finish()
+            bridge.trackFinish(handle)
+            val peaks = wb.snapshot()
+            val ok = r.complete && !truncated && written > 0
+            if (ok && part.renameTo(cache.pcm(key))) {
+                cache.writeWave(key, DjWave(rate, written, peaks))
+                cache.trim(_state.value.loaded.mapNotNull { id -> entry(id)?.let(DjLibrary::cacheKey) }.toSet() + key)
+            } else part.delete()
+            publish(d, gen) {
+                it.copy(progress = 1f, decoding = false, peaks = peaks, peakCount = peaks.size, sampleRate = rate.toFloat(),
+                    durationS = written / rate.toDouble(),
+                    error = when { written == 0L -> "A faixa não tem áudio decodificável"; truncated -> "Faixa mais longa que o previsto: final cortado"; else -> null })
+            }
+        } catch (c: CancellationException) {
+            part.delete()
+            throw c
+        } catch (t: Throwable) {
+            if (handle != 0L) bridge.trackFinish(handle)  // keep what was decoded playable
+            part.delete()
+            val msg = if (t is SecurityException) "Sem acesso ao arquivo: adicione-o de novo à biblioteca" else "Falha ao decodificar: ${t.message ?: t.javaClass.simpleName}"
+            publish(d, gen) { it.copy(decoding = false, error = msg) }
+        } finally {
+            if (handle != 0L) bridge.trackRelease(handle)
+        }
+    }
+
+    // ================================================================ library
+    fun addFiles(uris: List<String>) {
+        if (uris.isEmpty()) return
+        scope.launch(io) { importUris(uris.map { it to null }) }
+    }
+
+    fun addFolder(tree: String) {
+        scope.launch(io) {
+            library.takePermission(tree, tree = true)
+            edit { s -> if (tree in s.folders) s else s.copy(folders = s.folders + tree) }
+            _import.value = DjImport(0, 0, "Lendo a pasta…")
+            val docs = runCatching { library.listTree(tree, DjLibrary.MAX_TRACKS) }.getOrElse { emptyList() }
+            if (docs.isEmpty()) { _import.value = null; notice("Nenhum arquivo de áudio na pasta"); return@launch }
+            importUris(docs.map { it to tree })
+        }
+    }
+
+    private suspend fun importUris(items: List<Pair<String, String?>>) = importMutex.withLock {
+        val known = _state.value.library.map { it.id }.toHashSet()
+        val batch = ArrayList<DjTrackEntry>()
+        var added = 0
+        var failed = 0
+        fun flush() {
+            if (batch.isEmpty()) return
+            val b = batch.toList()
+            batch.clear()
+            edit { s -> s.copy(library = (s.library + b).take(DjLibrary.MAX_TRACKS)) }
+        }
+        try {
+            for ((i, item) in items.withIndex()) {
+                kotlin.coroutines.coroutineContext.ensureActive()
+                val (uri, folder) = item
+                _import.value = DjImport(i, items.size, "Importando ${i + 1} de ${items.size}…")
+                val id = DjLibrary.idFor(uri)
+                if (id in known) continue
+                if (known.size >= DjLibrary.MAX_TRACKS) { notice("Limite de ${DjLibrary.MAX_TRACKS} faixas na biblioteca"); break }
+                if (folder == null) library.takePermission(uri, tree = false)
+                val en = runCatching { library.describe(uri, folder) }.getOrNull()
+                if (en == null) { failed++; continue }
+                batch += en.copy(id = id, uri = uri, folder = folder, addedAt = clock() + i)  // keeps the picked order in "Recentes"
+                known += id
+                added++
+                if (batch.size >= 25) flush()
+            }
+        } finally {
+            flush()
+            _import.value = null
+        }
+        notice(buildString {
+            append(if (added == 1) "1 faixa adicionada" else "$added faixas adicionadas")
+            if (failed > 0) append(" · $failed não puderam ser lidas")
+        })
+    }
+
+    fun removeTrack(id: String) {
+        val e = entry(id) ?: return
+        edit { s -> s.copy(library = s.library.filter { it.id != id }, marks = s.marks - id, history = s.history.filter { it != id }) }
+        if (e.folder == null) library.releasePermission(e.uri)
+        if (_loads.value.none { it.trackId == id }) scope.launch(io) { cache.delete(DjLibrary.cacheKey(e)) }
+    }
+
+    fun removeFolder(tree: String) {
+        val gone = _state.value.library.filter { it.folder == tree }.map { it.id }.toSet()
+        edit { s -> s.copy(folders = s.folders - tree, library = s.library.filter { it.id !in gone }, marks = s.marks - gone, history = s.history.filter { it !in gone }) }
+        library.releasePermission(tree)
+    }
+
+    /** One-line state for the notification ("A ▶ Title · B ⏸"). */
+    fun notificationText(): String {
+        val l = _loads.value
+        return (0 until DECKS).joinToString(" · ") { d ->
+            val name = if (d == 0) "A" else "B"
+            val t = l[d].title
+            when {
+                l[d].trackId == null -> "$name vazio"
+                fresh(d).playing -> "$name ▶ $t"
+                else -> "$name ⏸ $t"
+            }
+        }
+    }
+
+    companion object {
+        const val DECKS = 2
+        const val HOT_CUES = 8
+        const val DUCK_DB = -12f
+        /** Audio under one jog turn (must match DjEngine::kFramesPerRevSeconds). */
+        const val FRAMES_PER_REV_S = 1.8
+        val PITCH_RANGES = floatArrayOf(0.08f, 0.16f, 0.5f)
+        private const val MARK_SETTLE_NS = 30_000_000L
+        private const val DEFER_MAX_NS = 3_000_000_000L
+        private const val PUBLISH_NS = 150_000_000L
+    }
+}

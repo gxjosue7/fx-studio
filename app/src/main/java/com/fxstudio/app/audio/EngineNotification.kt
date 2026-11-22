@@ -16,6 +16,7 @@ object EngineNotificationText {
         bypass: Boolean,
         drumMachineBpm: Int = 0,  // > 0 while the drum machine is playing
         drumVoices: Int = 0,
+        djText: String = "",  // DJ Mode: "A ▶ Title · B ⏸ Title"
     ): NotificationContent {
         if (status.failed) {
             return NotificationContent("FX Studio · Áudio interrompido",
@@ -36,6 +37,7 @@ object EngineNotificationText {
             SourceKind.CAPTURE -> "Captura · " + plural(activeEffects, "efeito", "efeitos")
             SourceKind.MIC -> "Microfone · " + plural(activeEffects, "efeito", "efeitos")
             SourceKind.TEST -> "Sinal de teste · " + plural(activeEffects, "efeito", "efeitos")
+            SourceKind.DJ -> "DJ Mode · " + djText.ifBlank { "decks parados" }
             null -> ""
         }
         val text = buildString {

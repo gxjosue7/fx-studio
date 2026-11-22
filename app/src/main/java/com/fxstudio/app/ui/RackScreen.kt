@@ -345,6 +345,7 @@ private fun Transport(graph: AppGraph, actions: UiActions) {
                     SourceKind.MIC -> "Processa o microfone do celular em tempo real (use fone para evitar microfonia)."
                     SourceKind.TEST -> "Sinal de teste INTERNO gerado pelo app (não é o Spotify) — para testar os efeitos."
                     SourceKind.PADS -> "Os pads ficam no Modo Independente."
+                    SourceKind.DJ -> "O DJ Mode fica na aba DJ."
                 },
                 color = Fx.TextDim, style = MaterialTheme.typography.bodySmall,
             )

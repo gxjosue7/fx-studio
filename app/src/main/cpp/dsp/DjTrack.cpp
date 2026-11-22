@@ -5,6 +5,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <cmath>
 #include <cstring>
 
 namespace fx {
@@ -107,6 +108,14 @@ void DjTrack::finish() {
     complete_.store(true, std::memory_order_release);
     writeHeader();
     ::msync(map_, (size_t)kHeaderBytes, MS_ASYNC);
+}
+
+void DjTrack::setMarks(double cueSeconds, const double* hotSeconds, int count) {
+    markCue_.store(std::isfinite(cueSeconds) && cueSeconds > 0.0 ? cueSeconds : 0.0, std::memory_order_relaxed);
+    for (int i = 0; i < kMarks; ++i) {
+        const double v = (hotSeconds && i < count && std::isfinite(hotSeconds[i])) ? hotSeconds[i] : -1.0;
+        markHot_[i].store(v >= 0.0 ? v : -1.0, std::memory_order_relaxed);
+    }
 }
 
 void DjTrack::writeHeader() {

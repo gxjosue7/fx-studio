@@ -306,6 +306,15 @@ FX_JNI(void, nativeDjTrackRelease)(JNIEnv*, jobject, jlong handle) {
     if (auto* t = reinterpret_cast<fx::DjTrack*>(handle)) t->release();
 }
 
+FX_JNI(void, nativeDjTrackSetMarks)(JNIEnv* env, jobject, jlong handle, jdouble cue, jdoubleArray hot) {
+    auto* t = reinterpret_cast<fx::DjTrack*>(handle);
+    if (!t) return;
+    double h[fx::DjTrack::kMarks];
+    const jsize n = std::min<jsize>(env->GetArrayLength(hot), fx::DjTrack::kMarks);
+    env->GetDoubleArrayRegion(hot, 0, n, h);
+    t->setMarks(cue, h, (int)n);
+}
+
 FX_JNI(void, nativeDjLoad)(JNIEnv*, jobject, jint deck, jlong handle) {
     FxEngine::instance().dj().load(deck, reinterpret_cast<fx::DjTrack*>(handle));
 }

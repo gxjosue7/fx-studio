@@ -8,7 +8,13 @@ import android.content.IntentFilter
 import android.media.AudioManager
 import android.media.audiofx.AudioEffect
 import androidx.core.content.ContextCompat
+import com.fxstudio.app.audio.AndroidDjLibrary
+import com.fxstudio.app.audio.AudioRuntime
+import com.fxstudio.app.audio.DjAudioFocus
+import com.fxstudio.app.audio.MediaCodecTrackDecoder
 import com.fxstudio.app.audio.PlaybackMonitor
+import com.fxstudio.app.audio.SourceKind
+import com.fxstudio.app.audio.TrackDecoder
 import com.fxstudio.app.audio.RouteMonitor
 import com.fxstudio.app.engine.Catalog
 import com.fxstudio.app.engine.DrumCatalog
@@ -18,6 +24,11 @@ import com.fxstudio.app.engine.PadCatalog
 import com.fxstudio.app.sessionfx.AudioSessionReceiver
 import com.fxstudio.app.sessionfx.DirectFxEngine
 import com.fxstudio.app.state.AppMode
+import com.fxstudio.app.state.DjBridge
+import com.fxstudio.app.state.DjCache
+import com.fxstudio.app.state.DjController
+import com.fxstudio.app.state.DjLibrarySource
+import com.fxstudio.app.state.DjStore
 import com.fxstudio.app.state.DrumBridge
 import com.fxstudio.app.state.DrumController
 import com.fxstudio.app.state.DrumPoll
@@ -102,6 +113,25 @@ object NativeDrumBridge : DrumBridge {
     override fun clearSample(slot: Int) = ok { NativeEngine.nativeDrumClearSample(slot) }
 }
 
+object NativeDjBridge : DjBridge {
+    private inline fun ok(block: () -> Unit) { if (NativeEngine.loaded) block() }
+    override fun trackCreate(path: String, sampleRate: Float, capacityFrames: Long): Long =
+        if (NativeEngine.loaded) NativeEngine.nativeDjTrackCreate(path, sampleRate, capacityFrames) else 0L
+    override fun trackOpen(path: String): Long = if (NativeEngine.loaded) NativeEngine.nativeDjTrackOpen(path) else 0L
+    override fun trackAppend(handle: Long, data: ShortArray, frames: Int): Int =
+        if (NativeEngine.loaded) NativeEngine.nativeDjTrackAppend(handle, data, frames) else 0
+    override fun trackFinish(handle: Long) = ok { NativeEngine.nativeDjTrackFinish(handle) }
+    override fun trackRelease(handle: Long) = ok { NativeEngine.nativeDjTrackRelease(handle) }
+    override fun trackSetMarks(handle: Long, cue: Double, hotCues: DoubleArray) = ok { NativeEngine.nativeDjTrackSetMarks(handle, cue, hotCues) }
+    override fun load(deck: Int, handle: Long) = ok { NativeEngine.nativeDjLoad(deck, handle) }
+    override fun setParam(deck: Int, param: Int, value: Float) = ok { NativeEngine.nativeDjSetParam(deck, param, value) }
+    override fun setGlobal(id: Int, value: Float) = ok { NativeEngine.nativeDjSetGlobal(id, value) }
+    override fun command(deck: Int, cmd: Int, index: Int, value: Double) = ok { NativeEngine.nativeDjCommand(deck, cmd, index, value) }
+    override fun pauseAll() = ok { NativeEngine.nativeDjPauseAll() }
+    override fun collect() = ok { NativeEngine.nativeDjCollect() }
+    override fun state(deck: Int, out: DoubleArray) = ok { NativeEngine.nativeDjState(deck, out) }
+}
+
 /** Manual dependency graph (small app: no DI framework needed). */
 class AppGraph(
     app: Application,
@@ -109,6 +139,9 @@ class AppGraph(
     padsOverride: PadCatalog? = null,
     drumsOverride: DrumCatalog? = null,
     drumBridgeOverride: DrumBridge? = null,
+    djBridgeOverride: DjBridge? = null,
+    djDecoderOverride: TrackDecoder? = null,
+    djLibraryOverride: DjLibrarySource? = null,
 ) {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     val nativeOk = NativeEngine.load()
@@ -128,6 +161,30 @@ class AppGraph(
     /** Native drum engine snapshot (current step, pad levels, trigger counters). */
     val drumPoll: StateFlow<DrumPoll> = _drumPoll.asStateFlow()
     val lab = LabEngine(app, controller, direct, routes, playback, drums) { uiVisible }
+
+    // ---- DJ Mode ----
+    private val djStore = DjStore(File(app.filesDir, "dj.json"), scope)
+    /** Audio focus of the DJ Mode (Spotify pauses); requested by the service when the DJ source starts. */
+    val djFocus = DjAudioFocus(app) { change -> scope.launch { dj.onFocusChange(change) } }
+    val dj: DjController = DjController(
+        bridge = djBridgeOverride ?: NativeDjBridge,
+        initial = djStore.load(),
+        persist = djStore::save,
+        decoder = djDecoderOverride ?: MediaCodecTrackDecoder(app),
+        library = djLibraryOverride ?: AndroidDjLibrary(app),
+        cache = DjCache(File(app.cacheDir, "dj")),
+        scope = scope,
+        requestFocus = { djFocus.request() },
+        engineRunning = { AudioRuntime.state.value.let { it.running && it.source == SourceKind.DJ } },
+        startEngine = { requestDjEngine() },
+    )
+    /** The DJ screen is shown (landscape, full screen). */
+    val djVisible = MutableStateFlow(false)
+    /** Orientation before the DJ Mode (restored on exit; survives Activity re-creation). */
+    @Volatile var orientationBeforeDj: Int? = null
+    /** Set by MainActivity: starts the DJ engine (service). */
+    @Volatile var requestDjEngineHandler: (() -> Unit)? = null
+    fun requestDjEngine() { requestDjEngineHandler?.invoke() }
 
     private val _status = MutableStateFlow(EngineStatus())
     val status: StateFlow<EngineStatus> = _status.asStateFlow()
@@ -149,6 +206,15 @@ class AppGraph(
 
     init {
         if (nativeOk && drumCatalog.limits.sampleSlots > 0) scope.launch(Dispatchers.IO) { drums.loadStoredSamples() }
+        // PLAY pressed while the DJ engine was starting is delivered once the stream runs.
+        scope.launch {
+            var wasDj = false
+            AudioRuntime.state.collect { r ->
+                val isDj = r.running && r.source == SourceKind.DJ
+                if (isDj && !wasDj) dj.onEngineStarted()
+                wasDj = isDj
+            }
+        }
         scope.launch(Dispatchers.Default) {
             val maxPads = drumCatalog.limits.maxPads
             val drumBuf = FloatArray(6 + 3 * maxPads)
@@ -167,6 +233,8 @@ class AppGraph(
                         NativeEngine.nativePadStates(pads)
                         if (!pads.contentEquals(_padStates.value)) _padStates.value = pads.copyOf()
                     }
+                    val djActive = djVisible.value || AudioRuntime.state.value.source == SourceKind.DJ
+                    if (djActive) launch(Dispatchers.Main) { dj.poll() }
                     if (!drumCatalog.isEmpty) {
                         NativeEngine.nativeDrumPoll(drumBuf)
                         val dp = DrumPoll.from(drumBuf, maxPads)
@@ -177,7 +245,7 @@ class AppGraph(
                     }
                 }
                 // Fast refresh only while the UI is visible (meters/LEDs); slow otherwise (battery).
-                delay(if (uiVisible && _status.value.running) 50 else 600)
+                delay(if (uiVisible && (_status.value.running || djVisible.value)) 50 else 600)
             }
         }
     }
@@ -194,6 +262,7 @@ class AppGraph(
     }
 
     fun onBecomingNoisy() {
+        dj.onBecomingNoisy()  // DJ decks never continue on the phone speaker
         val s = controller.settings.value
         if (s.appMode == AppMode.INDEPENDENT && s.stopOnNoisy && nativeOk) {
             NativeEngine.nativePadStopAll(true)

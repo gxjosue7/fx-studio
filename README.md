@@ -4,6 +4,8 @@ Processador de efeitos de áudio em tempo real para Android (Kotlin + Jetpack Co
 
 O **Modo Independente** (padrão) toca os sons do próprio FX Studio por cima de qualquer música, pela mesma saída: **FX Pads** (fontes sintetizadas + efeitos), **Drum Pads** (45 instrumentos sintetizados), **Drum Machine** (sequenciador de 16/32 passos) e **Kits** (12 de gênero + todos os instrumentos), com **22 Drum FX** e efeitos rítmicos. Não captura nem altera o Spotify. Ver [`docs/DRUMS.md`](docs/DRUMS.md).
 
+O **DJ Mode** (aba **DJ**, em paisagem) tem **duas decks independentes** com músicas do celular, waveforms, jog wheels (scratch e pitch bend), CUE/hot cues/loops/beat jump, tempo fader, mixer com TRIM, EQ de 3 bandas com corte total, filtro, faders, VU e crossfader com curvas. Ao entrar, pausa o Spotify (foco de áudio) e continua tocando em segundo plano. Ver [`docs/DJ.md`](docs/DJ.md).
+
 > **Sobre o Spotify, sem rodeios:** o Android não oferece a apps comuns uma forma de colocar DSP próprio *no lugar* do áudio de outro app. O FX Studio implementa as três aproximações legítimas (captura paralela, captura com substituição e efeitos da plataforma na sessão do Spotify) e um protocolo que mede qual delas funciona no seu Redmi com a sua JBL. Detalhes, fontes e critérios em [`docs/SPOTIFY_COMPATIBILITY.md`](docs/SPOTIFY_COMPATIBILITY.md). A validação no aparelho está **pendente**: siga [`docs/VALIDACAO_REDMI.md`](docs/VALIDACAO_REDMI.md).
 
 ## Entregas
@@ -30,6 +32,15 @@ As duas usam o mesmo pacote (`com.fxstudio.app`), mas chaves diferentes: para tr
 3. **DRUM PADS**: toque nos pads (o primeiro toque liga a mesa). ⚙ configura o pad. Os botões de roll/fill tocam frases no BPM. **PARAR** silencia tudo.
 4. **DRUM MACHINE**: escolha um ritmo pronto ou toque nos passos, ajuste BPM/swing e dê **PLAY**. **REC** grava seus toques nos pads.
 5. **KITS**: troque, salve, renomeie, duplique ou restaure kits; ajuste o mixer de grupos, os efeitos e os envios; importe samples.
+
+## Uso rápido: DJ Mode
+
+1. Conecte a JBL. Aba **DJ**: a tela gira para paisagem e o Spotify pausa.
+2. **BIBLIOTECA › + ARQUIVOS** ou **+ PASTA** (seletor do Android) e toque em **A** ou **B** para carregar.
+3. **PLAY** / **CUE** em cada deck; jog: dedo no prato = scratch, na borda = acelerar/frear; tempo fader à direita (para baixo = mais rápido; duplo toque zera).
+4. Pads: **HOT CUE** (vazio grava, gravado salta; SHIFT + pad apaga), **LOOP** e **JUMP** em batidas. **TAP** define o BPM.
+5. Mixer: TRIM, HI/MID/LOW (todo à esquerda = corta a banda), FILTER, faders, crossfader (curva SUAVE/LINEAR/CORTE). Duplo toque centraliza.
+6. **SAIR** pausa os decks, desliga o motor do DJ e volta para a orientação e aba anteriores.
 
 ## Uso rápido: processar o áudio (Modos A/B/C)
 
@@ -69,12 +80,14 @@ Kotlin 2.2 · Jetpack Compose (BOM 2025.12) · Material 3 · Coroutines · kotli
 - [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md): motor em tempo real, threading, cadeia, extensibilidade.
 - [`docs/EFFECTS.md`](docs/EFFECTS.md): os 60 efeitos, parâmetros e compatibilidade por modo.
 - [`docs/DRUMS.md`](docs/DRUMS.md): Drum Pads, Drum Machine, Kits, Drum FX, persistência e proteção contra disparos involuntários.
+- [`docs/DJ.md`](docs/DJ.md): DJ Mode (decks, biblioteca, mixer, foco de áudio, segundo plano, limitações).
 - [`docs/TESTING.md`](docs/TESTING.md): o que foi testado, resultados e o que está pendente.
 - [`docs/screenshots/`](docs/screenshots/): telas renderizadas a partir do código real.
 
 ## Limitações conhecidas
 
-- **Validação física pendente:** Modo Independente e Drums foram testados no host e na JVM (4560 verificações nativas, 75 testes JVM), mas não no Redmi com Spotify + JBL. Bluetooth, segundo plano, interrupções, CPU real e escuta dependem do Lab (abas I e D).
+- **Validação física pendente:** Modo Independente, Drums e DJ Mode foram testados no host e na JVM (4657 verificações nativas, 104 testes JVM/UI), mas não no Redmi com Spotify + JBL. Bluetooth, segundo plano, interrupções, CPU real e escuta dependem do aparelho (Lab, abas I e D; DJ Mode pelo roteiro em `docs/VALIDACAO_REDMI.md`).
+- DJ Mode nesta etapa: sem BPM automático/SYNC/quantize, sem key lock, sem pré-escuta em fone separado (ver `docs/DJ.md`).
 
 - Efeitos no áudio do Spotify dependem do modo aprovado no laboratório (ver relatório). No Modo A só funcionam efeitos aditivos. No Modo C só os efeitos da plataforma.
 - A latência do Bluetooth (tipicamente 150–250 ms) soma-se a tudo que o FX Studio toca. O laboratório mede o valor real.

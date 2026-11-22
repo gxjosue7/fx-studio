@@ -123,7 +123,9 @@ void DjEngine::prepare(float sampleRate) {
             if (d.track) d.track->release();
             d.track = p;
             d.pos = 0.0;
-            d.cue = 0.0;
+            const double tsr = p ? p->sampleRate() : sr_;
+            d.cue = p ? p->markCue() * tsr : 0.0;
+            for (int h = 0; h < kHotCues; ++h) d.hot[h] = p && p->markHot(h) >= 0.0 ? p->markHot(h) * tsr : -1.0;
         }
         d.playing = d.cuePreview = d.scratching = d.autoScratch = false;
         d.playGain = 0.0f;
@@ -441,13 +443,15 @@ void DjEngine::processBlock(float* outL, float* outR, int n) {
             if (p != kNoChange) {
                 if (d.track) retire_.push(d.track, &releaseTrack);
                 d.track = p;
-                d.pos = d.cue = 0.0;
+                d.pos = 0.0;
                 d.loopIn = d.loopOut = -1.0;
                 d.loopActive = d.playing = d.cuePreview = d.scratching = d.autoScratch = false;
                 d.playGain = 0.0f;
                 d.xfRemain = 0;
                 d.nudge = d.vel = 0.0;
-                for (auto& h : d.hot) h = -1.0;
+                const double tsr = p ? p->sampleRate() : sr_;
+                d.cue = p ? p->markCue() * tsr : 0.0;  // saved marks travel with the track
+                for (int h = 0; h < kHotCues; ++h) d.hot[h] = p && p->markHot(h) >= 0.0 ? p->markHot(h) * tsr : -1.0;
             }
         }
     }

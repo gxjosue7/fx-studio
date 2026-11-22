@@ -351,6 +351,24 @@ static void testProgressiveAndLoadWhilePlaying() {
     CHECK(diff < 1e-6, "deck B unaffected by loads on deck A (%.2e)", diff);
 }
 
+static void testMarksTravelWithTrack() {
+    // saved cue / hot cues are applied when the deck installs the track, even before any stream runs
+    DjEngine e;
+    DjTrack* t = sineTrack(48000.0f, 30.0f, 440.0f);
+    const double hot[8] = {1.5, -1, 12.25, -1, -1, -1, -1, 29.0};
+    t->setMarks(4.0, hot, 8);
+    e.load(0, t);  // loaded while the engine is not prepared (stream not started)
+    t->release();
+    fresh(e);
+    render(e, 480);
+    const auto st = e.deckState(0);
+    CHECK(std::fabs(st.cue - 4.0) < 1e-6 && std::fabs(st.hotCues[0] - 1.5) < 1e-6 && st.hotCues[1] < 0 &&
+          std::fabs(st.hotCues[2] - 12.25) < 1e-6 && std::fabs(st.hotCues[7] - 29.0) < 1e-6, "marks applied on load (cue %.2f)", st.cue);
+    e.command(0, D::kHotCueJump, 2);
+    render(e, 480);
+    CHECK(std::fabs(st.hotCues[2] - 12.25) < 1e-6 && e.deckState(0).playing, "saved hot cue usable right away");
+}
+
 static void testStaleAndPauseAll() {
     DjEngine e;
     fresh(e);

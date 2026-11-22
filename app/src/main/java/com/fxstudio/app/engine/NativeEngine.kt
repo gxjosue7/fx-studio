@@ -100,6 +100,7 @@ object NativeEngine {
     external fun nativeDjTrackFinish(handle: Long)
     external fun nativeDjTrackFrames(handle: Long): Long
     external fun nativeDjTrackRelease(handle: Long)
+    external fun nativeDjTrackSetMarks(handle: Long, cue: Double, hotCues: DoubleArray)
     external fun nativeDjLoad(deck: Int, handle: Long)
     external fun nativeDjSetParam(deck: Int, param: Int, value: Float)
     external fun nativeDjSetGlobal(id: Int, value: Float)

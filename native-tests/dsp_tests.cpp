@@ -991,6 +991,7 @@ int main(int argc, char** argv) {
                        {"dj: jog wheel", djtest::testJog},
                        {"dj: progressive load, load while playing", djtest::testProgressiveAndLoadWhilePlaying},
                        {"dj: stale commands, pause all", djtest::testStaleAndPauseAll},
+                       {"dj: saved marks travel with the track", djtest::testMarksTravelWithTrack},
                        {"dj: FX slots and tempo", djtest::testFxSlotsAndTempo},
                        {"dj: concurrency and cpu", djtest::testConcurrencyAndCpu}};
     std::printf("[drums: catalog json]\n");

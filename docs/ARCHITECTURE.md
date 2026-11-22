@@ -8,6 +8,8 @@
 │ FxController (state/) ── efeitos, ordem, globais, favoritos, Toggle/Hold, pads     │
 │ DrumController (state/) ── kits, pads, cadeias, padrões, BPM; envia ao motor só o  │
 │     │                      que mudou; persiste em drums.json (DrumStore)            │
+│ DjController (state/) ── biblioteca (SAF), carregamento/decodificação, marcas,     │
+│     │                    mixer, foco de áudio; dj.json (DjStore), cache PCM (DjCache)│
 │     │ EngineBridge (interface; FakeBridge nos testes)                              │
 │     ▼                                                                              │
 │ NativeEngine (JNI) ───────────────────────────────────────────────┐               │
@@ -38,6 +40,17 @@
 - **Agendador** na thread de áudio, com offset de amostra: passos do sequenciador, swing, humanização, rolos, fills, efeitos rítmicos e Repeat. Cada evento tem **origem** (toque, sequência, performance): o STOP da sequência cancela o que ela agendou. Trocar o som ou o modo de um pad cancela seu Repeat e seus eventos pendentes; `resetPadStates` faz isso para todos quando o layout do kit muda.
 - **Instâncias de efeito e samples** são criadas fora da thread de áudio e entregues por ponteiros atômicos; as substituídas voltam por um anel de descarte e são liberadas por `collect()`. O callback não aloca, não libera e não trava.
 - Detalhes funcionais em [`DRUMS.md`](DRUMS.md).
+
+## DJ Mode
+
+`Source::Dj` (saída exclusiva quando disponível): `DjEngine::renderAdd` → `FxChain::processMaster` (limitador, medidores). O DJ Mode é exclusivo: pede `AUDIOFOCUS_GAIN` (o Spotify pausa) e não renderiza Pads/Drums.
+
+- **Faixas** (`DjTrack`): decodificadas uma vez (`MediaCodecTrackDecoder`, thread de IO) para um arquivo PCM 16-bit estéreo mapeado com `mmap`. O escritor publica `available` com release/acquire, então o deck toca enquanto a decodificação continua. Contagem de referências intrusiva: o decodificador e o deck têm uma referência cada; a thread de áudio nunca libera a última (vai para o anel de descarte, liberada em `collect()`). Decodificação em andamento grava `<chave>.<n>.part` e renomeia ao terminar, então dois decks nunca escrevem o mesmo arquivo. Cue/hot cues salvos viajam com a faixa (`setMarks`) e são aplicados quando o deck a instala.
+- **Deck**: leitura com interpolação cúbica (Hermite) a velocidade variável; play/pausa com rampa de 4 ms; saltos (cue, hot cue, loop, beat jump, busca) com crossfade de 3 ms; jog: no prato um seguidor de alvo (scratch), na borda um pitch bend que decai; strip: trim → EQ isolador LR4 250 Hz/2,5 kHz (compensado por passa-tudo, corte < −0,99) → DJ Filter do rack → 2 slots de FX → fader quadrático → VU.
+- **Mixer**: crossfader suave/linear/corte com assign A/THRU/B → 2 slots de FX master → volume master.
+- **Controle**: parâmetros são atômicos; comandos de transporte entram em um anel com carimbo de tempo (descartados após 250 ms, exceto os que silenciam). `DjController` decide set/salto dos hot cues, copia as marcas do motor para a biblioteca só quando o instantâneo do motor é posterior à ação, e garante que o carregamento mais recente vence (geração por deck).
+- **Android**: `DjAudioFocus` (perda temporária pausa e retoma, definitiva pausa, "duck" −12 dB), `ACTION_AUDIO_BECOMING_NOISY` pausa, serviço `mediaPlayback` mantém o som em segundo plano. `MainActivity` aplica `SENSOR_LANDSCAPE` + modo imersivo quando `djVisible` e restaura a orientação anterior; `configChanges` evita recriar a Activity na rotação.
+- Detalhes funcionais em [`DJ.md`](DJ.md).
 
 ## Princípios do motor em tempo real
 

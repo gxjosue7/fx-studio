@@ -37,6 +37,13 @@ public:
     int append(const int16_t* stereo, int frames);
     void finish();  // marks the track complete (header updated: the cache can be reused)
 
+    // Saved cue / hot cues (seconds, -1 = empty), applied by the deck when it installs the track:
+    // unlike commands they cannot be lost if the stream is not running yet.
+    void setMarks(double cueSeconds, const double* hotSeconds, int count);
+    double markCue() const { return markCue_.load(std::memory_order_relaxed); }
+    double markHot(int i) const { return i >= 0 && i < kMarks ? markHot_[i].load(std::memory_order_relaxed) : -1.0; }
+    static constexpr int kMarks = 8;
+
     // ---- readers (audio thread) ----
     int64_t available() const { return available_.load(std::memory_order_acquire); }
     bool complete() const { return complete_.load(std::memory_order_acquire); }
@@ -50,6 +57,8 @@ private:
     void writeHeader();
 
     std::atomic<int> refs_{1};
+    std::atomic<double> markCue_{0.0};
+    std::atomic<double> markHot_[kMarks] = {{-1.0}, {-1.0}, {-1.0}, {-1.0}, {-1.0}, {-1.0}, {-1.0}, {-1.0}};
     std::atomic<int64_t> available_{0};
     std::atomic<bool> complete_{false};
     int64_t capacity_ = 0;
