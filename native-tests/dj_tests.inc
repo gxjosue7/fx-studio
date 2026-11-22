@@ -597,6 +597,46 @@ static void testBeatClock() {
     CHECK(std::fabs((b + bpf * 192) - beatNow) < 1e-4, "clock beat %.4f matches the deck (%.4f)", b + bpf * 192, beatNow);
 }
 
+static void testScratchAntiAliasing() {
+    // A 15 kHz tone played at ~3x lands entirely above Nyquist: EVERYTHING that comes out is alias.
+    // The anti-aliased scratch read must cut that energy by >= 15 dB versus plain point/cubic reading
+    // at the same speed, and normal playback below 1.25x is untouched (accuracy tests stay bit-exact).
+    const float sr = 48000.0f;
+    DjEngine e;
+    fresh(e, sr);
+    loadAndCollect(e, 0, sineTrack(sr, 30.0f, 15000.0f, 0.5f));
+    e.setGlobal(D::kCrossfader, -1.0f);
+    e.prepare(sr);
+    render(e, 480);
+    e.command(0, D::kSeek, 0, 2.0);
+    render(e, 192);
+    e.command(0, D::kJogTouch, 0, 1.0);
+    std::vector<float> all;
+    double p0 = 0.0;
+    for (int k = 0; k < 80; ++k) {  // keep the platter target running ahead at 3x
+        e.command(0, D::kJogMove, 0, 3.0 * 960.0 / sr / D::kFramesPerRevSeconds);
+        const Stereo s = render(e, 960);
+        if (k == 40) p0 = e.deckState(0).position;
+        if (k > 40) all.insert(all.end(), s.l.begin(), s.l.end());
+    }
+    const double speed = (e.deckState(0).position - p0) / (39.0 * 960.0 / sr);
+    CHECK(speed > 2.7 && speed < 3.3, "scratch speed %.2fx", speed);
+    auto rmsOf = [](const std::vector<float>& x) { double q = 0; for (float v : x) q += (double)v * v; return std::sqrt(q / (double)std::max<size_t>(1, x.size())); };
+    const double out = rmsOf(all);
+    // plain reading of the same material at the same speed (cubic at integer steps = the samples themselves)
+    const std::vector<int16_t> pcm = sinePcm(sr, 6.0f, 15000.0f, 15000.0f, 0.5f);
+    std::vector<float> ref;
+    for (double q = 100.0; q < (double)pcm.size() / 2 - 100; q += speed) {
+        float a, b;
+        readFrameForTest(pcm.data(), (int64_t)pcm.size() / 2, q, a, b);
+        ref.push_back(a);
+    }
+    const double plain = rmsOf(ref);
+    const double gain = 20.0 * std::log10(std::max(out, 1e-9) / std::max(plain, 1e-9));
+    CHECK(gain < -15.0, "scratch alias energy reduced by %.1f dB (out %.4f, plain %.4f)", -gain, out, plain);
+    std::printf("    scratch %.2fx on a 15 kHz tone: alias energy %.1f dB vs plain interpolation\n", speed, gain);
+}
+
 static void testStaleAndPauseAll() {
     DjEngine e;
     fresh(e);

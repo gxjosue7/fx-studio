@@ -32,6 +32,9 @@
 
 namespace fx {
 
+// Cubic (Hermite) read used by the decks; exposed for host tests (reference measurements).
+void readFrameForTest(const int16_t* pcm, int64_t avail, double pos, float& a, float& b);
+
 class DjEngine {
 public:
     static constexpr int kDecks = 2;

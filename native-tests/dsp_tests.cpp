@@ -998,6 +998,7 @@ int main(int argc, char** argv) {
                        {"dj: roll and reverse with slip", djtest::testRollAndReverse},
                        {"dj: sync (tempo + phase, drift, x2, jumps)", djtest::testSync},
                        {"dj: beat clock", djtest::testBeatClock},
+                       {"dj: scratch anti-aliasing", djtest::testScratchAntiAliasing},
                        {"dj: mix recorder", djrtest::testRecorder},
                        {"dj: sampler on the deck clock", djrtest::testSamplerOnDeckClock},
                        {"dj: device self-test", djrtest::testSelfTest},
