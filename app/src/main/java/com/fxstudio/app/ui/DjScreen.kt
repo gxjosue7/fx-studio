@@ -81,6 +81,8 @@ import com.fxstudio.app.state.DeckLive
 import com.fxstudio.app.state.DeckLoad
 import com.fxstudio.app.state.DjController
 import com.fxstudio.app.state.DjDeckSettings
+import com.fxstudio.app.state.DjFx
+import com.fxstudio.app.state.DjRecState
 import com.fxstudio.app.state.DjLibrary
 import com.fxstudio.app.state.Waveform
 import com.fxstudio.app.ui.theme.Fx
@@ -108,7 +110,25 @@ object DjColors {
     val metal = Color(0xFF15181F)
 }
 
-private enum class PadMode(val label: String) { HOT_CUE("HOT CUE"), LOOP("LOOP"), JUMP("JUMP") }
+private enum class PadMode(val label: String) { HOT_CUE("HOT"), LOOP("LOOP"), ROLL("ROLL"), JUMP("JUMP"), FX("FX"), SAMPLER("SMPL") }
+
+/** Roll sizes (beats) of pads 1–7; pad 8 is REVERSE (censor) while held. */
+private val ROLL_PADS = doubleArrayOf(0.0625, 0.125, 0.25, 0.5, 1.0, 2.0, 4.0)
+
+/** BPM text of a deck and its tag: "≈" uncertain, "~" variable tempo, "M" manual. */
+private fun bpmText(dj: DjController, d: Int, load: DeckLoad): Pair<String, String> {
+    val bpm = dj.deckBpm(d)
+    val e = dj.entry(load.trackId)
+    if (load.analyzing) return "…" to "ANALISANDO"
+    if (bpm <= 0f || e == null) return "--.-" to ""
+    val tag = when {
+        e.bpmSource == 2 -> "M"
+        e.variableTempo -> "~"
+        e.bpmConfidence < 0.6f -> "≈"
+        else -> ""
+    }
+    return "%.1f".format(bpm) to tag
+}
 
 private val LOOP_PADS = doubleArrayOf(0.25, 0.5, 1.0, 2.0, 4.0, 8.0, 16.0, 32.0)
 private val JUMP_PADS = doubleArrayOf(-16.0, -8.0, -4.0, -1.0, 1.0, 4.0, 8.0, 16.0)
@@ -126,6 +146,9 @@ fun DjScreen(graph: AppGraph, actions: UiActions, onExit: () -> Unit) {
     val message by dj.message.collectAsState()
     val engineOn = runtime.running && runtime.source == SourceKind.DJ
     var showLibrary by rememberSaveable { mutableStateOf(false) }
+    var panel by rememberSaveable { mutableStateOf<DjPanelTab?>(null) }
+    var panelDeck by rememberSaveable { mutableIntStateOf(0) }
+    val rec by graph.djRecorder.state.collectAsState()
     var confirmExit by remember { mutableStateOf(false) }
     var confirmLoad by remember { mutableStateOf<Pair<Int, String>?>(null) }
 
@@ -158,7 +181,7 @@ fun DjScreen(graph: AppGraph, actions: UiActions, onExit: () -> Unit) {
         onExit()
     }
     fun requestExit() { if ((0..1).any { dj.fresh(it).playing }) confirmExit = true else exit() }
-    BackHandler { if (showLibrary) showLibrary = false else requestExit() }
+    BackHandler { if (showLibrary) showLibrary = false else if (panel != null) panel = null else requestExit() }
     val load: (Int, String) -> Unit = { d, id -> if (!dj.load(d, id)) { if (dj.fresh(d).playing) confirmLoad = d to id } else showLibrary = false }
 
     // Dense control surface: small labels must not inherit the theme's tall body line height.
@@ -168,18 +191,33 @@ fun DjScreen(graph: AppGraph, actions: UiActions, onExit: () -> Unit) {
         BoxWithConstraints(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.displayCutout).padding(horizontal = 6.dp, vertical = 3.dp)) {
             val mixerW = (maxWidth * 0.27f).coerceIn(196.dp, 290.dp)
             Column(Modifier.fillMaxSize()) {
-                DjTopBar(dj, loads, engineOn, runtime.error, onExit = ::requestExit, onLibrary = { showLibrary = true },
-                    onStart = { actions.startSource(SourceKind.DJ) })
+                DjTopBar(dj, loads, engineOn, runtime.error, state.quantize, rec, onExit = ::requestExit, onLibrary = { showLibrary = true },
+                    onStart = { actions.startSource(SourceKind.DJ) },
+                    onRec = {
+                        if (rec.state == 0) {
+                            if (!engineOn) dj.showMessage("Inicie o motor do DJ antes de gravar")
+                            else graph.djRecorder.start()?.let { dj.showMessage(it) } ?: dj.showMessage("Gravando a mixagem")
+                        } else panel = DjPanelTab.REC
+                    },
+                    onPanel = { panel = it },
+                    onBpm = { d -> panelDeck = d; panel = DjPanelTab.GRID })
                 for (d in 0..1) {
-                    ZoomWave(d, loads[d], liveState, frame, Modifier.fillMaxWidth().height(34.dp).padding(vertical = 1.dp))
+                    val e = dj.entry(loads[d].trackId)
+                    ZoomWave(d, loads[d], liveState, frame, e?.bpm ?: 0f, e?.firstBeat ?: 0.0,
+                        Modifier.fillMaxWidth().height(34.dp).padding(vertical = 1.dp))
                 }
                 Spacer(Modifier.height(3.dp))
                 Row(Modifier.fillMaxWidth().weight(1f)) {
-                    DeckPanel(dj, 0, state.decks[0], loads[0], liveState, frame, Modifier.weight(1f).fillMaxHeight())
-                    MixerPanel(dj, state.decks, state.crossfader, state.crossfaderCurve, state.masterDb, liveState,
+                    DeckPanel(graph, 0, state.decks[0], loads[0], liveState, frame, state.syncMaster, Modifier.weight(1f).fillMaxHeight())
+                    MixerPanel(dj, state.decks, state.crossfader, state.crossfaderCurve, state.masterDb, state.sampler.gainDb, liveState,
                         Modifier.width(mixerW).fillMaxHeight().padding(horizontal = 4.dp))
-                    DeckPanel(dj, 1, state.decks[1], loads[1], liveState, frame, Modifier.weight(1f).fillMaxHeight())
+                    DeckPanel(graph, 1, state.decks[1], loads[1], liveState, frame, state.syncMaster, Modifier.weight(1f).fillMaxHeight())
                 }
+            }
+        }
+        panel?.let { tab ->
+            Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.displayCutout)) {
+                DjPanel(graph, actions, tab, panelDeck, onTab = { panel = it }, onDeck = { panelDeck = it }, onClose = { panel = null }, onLoad = load)
             }
         }
         if (showLibrary) Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.displayCutout)) {
@@ -216,11 +254,13 @@ private fun deckName(d: Int) = if (d == 0) "A" else "B"
 
 // ==================================================================================== top bar
 @Composable
-private fun DjTopBar(dj: DjController, loads: List<DeckLoad>, engineOn: Boolean, error: String?, onExit: () -> Unit, onLibrary: () -> Unit, onStart: () -> Unit) {
+private fun DjTopBar(dj: DjController, loads: List<DeckLoad>, engineOn: Boolean, error: String?, quantize: Boolean, rec: DjRecState,
+                     onExit: () -> Unit, onLibrary: () -> Unit, onStart: () -> Unit, onRec: () -> Unit, onPanel: (DjPanelTab) -> Unit,
+                     onBpm: (Int) -> Unit) {
     Row(Modifier.fillMaxWidth().height(28.dp), verticalAlignment = Alignment.CenterVertically) {
         SmallKey("‹ SAIR", Fx.TextDim, Modifier.testTag("dj_exit"), onClick = onExit)
         Spacer(Modifier.width(6.dp))
-        DeckTitle(dj, 0, loads[0], Modifier.weight(1f))
+        DeckTitle(dj, 0, loads[0], Modifier.weight(1f), onBpm = { onBpm(0) })
         Row(Modifier.padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             val (txt, col) = when {
                 engineOn -> "● AO VIVO" to DjColors.play
@@ -231,15 +271,23 @@ private fun DjTopBar(dj: DjController, loads: List<DeckLoad>, engineOn: Boolean,
                 modifier = Modifier.clip(RoundedCornerShape(4.dp)).clickable(enabled = !engineOn, onClick = onStart).padding(horizontal = 6.dp, vertical = 3.dp))
             val ducked by dj.ducked.collectAsState()
             if (ducked) Text("DUCK", color = Fx.Amber, fontSize = 10.sp, modifier = Modifier.padding(start = 4.dp))
-            Spacer(Modifier.width(6.dp))
+            Spacer(Modifier.width(4.dp))
+            ToggleKey("Q", quantize, Fx.Amber, Modifier.testTag("dj_quantize")) { dj.setQuantize(!quantize) }
+            Spacer(Modifier.width(4.dp))
+            val recOn = rec.state == 1 || rec.state == 2
+            SmallKey(if (recOn) "● " + DjLibrary.time(rec.seconds) + if (rec.state == 2) " ❚❚" else "" else "● REC",
+                if (recOn) Fx.Red else Fx.TextDim, Modifier.testTag("dj_rec"), onClick = onRec)
+            Spacer(Modifier.width(4.dp))
+            SmallKey("FX · SAMPLER", Fx.Violet, Modifier.testTag("dj_panel"), onClick = { onPanel(DjPanelTab.FX) })
+            Spacer(Modifier.width(4.dp))
             SmallKey("BIBLIOTECA", Fx.Cyan, Modifier.testTag("dj_library"), onClick = onLibrary)
         }
-        DeckTitle(dj, 1, loads[1], Modifier.weight(1f))
+        DeckTitle(dj, 1, loads[1], Modifier.weight(1f), onBpm = { onBpm(1) })
     }
 }
 
 @Composable
-private fun DeckTitle(dj: DjController, d: Int, load: DeckLoad, modifier: Modifier) {
+private fun DeckTitle(dj: DjController, d: Int, load: DeckLoad, modifier: Modifier, onBpm: () -> Unit) {
     Row(modifier, verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(18.dp).clip(RoundedCornerShape(4.dp)).background(DjColors.deck[d]), contentAlignment = Alignment.Center) {
             Text(deckName(d), color = Color.Black, fontSize = 11.sp, fontWeight = FontWeight.Black)
@@ -257,10 +305,13 @@ private fun DeckTitle(dj: DjController, d: Int, load: DeckLoad, modifier: Modifi
                 }
                 Text(sub, color = if (load.error != null) Fx.Red else Fx.TextDim, fontSize = 9.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            val bpm = dj.deckBpm(d)
-            Text(if (bpm > 0f) "%.1f".format(bpm) else "--.-", color = DjColors.deck[d], fontFamily = Fx.Mono, fontSize = 13.sp,
-                fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 6.dp))
-            Text(" BPM", color = Fx.TextFaint, fontSize = 8.sp)
+            val (bt, tag) = bpmText(dj, d, load)
+            Row(Modifier.clip(RoundedCornerShape(4.dp)).clickable(onClick = onBpm).padding(horizontal = 4.dp).testTag("dj_bpm_$d"),
+                verticalAlignment = Alignment.CenterVertically) {
+                if (tag.isNotEmpty()) Text(tag + " ", color = Fx.Amber, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                Text(bt, color = DjColors.deck[d], fontFamily = Fx.Mono, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                Text(" BPM", color = Fx.TextFaint, fontSize = 8.sp)
+            }
         }
     }
 }
@@ -280,7 +331,7 @@ private fun linePaint(c: Color, w: Float) = android.graphics.Paint().apply { col
 
 /** Scrolling (zoomed) waveform with the playhead in the centre; double tap changes the zoom. */
 @Composable
-private fun ZoomWave(d: Int, load: DeckLoad, live: State<List<DeckLive>>, frame: DjFrame, modifier: Modifier) {
+private fun ZoomWave(d: Int, load: DeckLoad, live: State<List<DeckLive>>, frame: DjFrame, bpm: Float, firstBeat: Double, modifier: Modifier) {
     var windowS by rememberSaveable { mutableFloatStateOf(8f) }
     val color = DjColors.deck[d]
     val played = remember(d) { linePaint(color.copy(alpha = 0.45f), 2f) }
@@ -296,6 +347,20 @@ private fun ZoomWave(d: Int, load: DeckLoad, live: State<List<DeckLive>>, frame:
         val w = size.width; val h = size.height; val cy = h / 2f; val cx = w / 2f
         val secPerPx = windowS / w
         val pps = load.sampleRate / Waveform.FRAMES_PER_PEAK
+        // beat grid: thin beat lines, bright bar lines (every 4 beats from the first downbeat)
+        if (bpm > 0f && load.trackId != null) {
+            val beatS = 60.0 / bpm
+            val t0 = pos - cx * secPerPx
+            var k = kotlin.math.ceil((t0 - firstBeat) / beatS).toLong()
+            while (true) {
+                val t = firstBeat + k * beatS
+                val x = cx + ((t - pos) / secPerPx).toFloat()
+                if (x > w) break
+                val bar = Math.floorMod(k, 4L) == 0L
+                drawLine(if (bar) Color.White.copy(alpha = 0.55f) else Color.White.copy(alpha = 0.16f), Offset(x, 0f), Offset(x, h), if (bar) 2f else 1f)
+                k++
+            }
+        }
         // loop region
         if (l.loopIn >= 0 && l.loopOut > l.loopIn) {
             val x0 = cx + ((l.loopIn - pos) / secPerPx).toFloat()
@@ -337,6 +402,15 @@ private fun ZoomWave(d: Int, load: DeckLoad, live: State<List<DeckLive>>, frame:
         }
         drawLine(Color.White, Offset(cx, 0f), Offset(cx, h), 2.5f)
         if (l.buffering) drawRect(Fx.Amber.copy(alpha = 0.18f), size = size)
+        // bar counter (which beat of the bar is playing), top-left
+        val b = l.beat
+        if (b != null) {
+            val beatInBar = Math.floorMod(kotlin.math.floor(b + 1e-6).toLong(), 4L).toInt()
+            for (i in 0 until 4) {
+                drawRect(if (i == beatInBar) color else color.copy(alpha = 0.18f), Offset(6f + i * 16f, 4f), Size(12f, 6f))
+            }
+            if (l.synced) drawRect(DjColors.play, Offset(6f + 4 * 16f + 4f, 4f), Size(6f, 6f))
+        }
     }
 }
 
@@ -390,7 +464,9 @@ private fun Overview(dj: DjController, d: Int, load: DeckLoad, live: State<List<
 
 // ==================================================================================== deck
 @Composable
-private fun DeckPanel(dj: DjController, d: Int, settings: DjDeckSettings, load: DeckLoad, live: State<List<DeckLive>>, frame: DjFrame, modifier: Modifier) {
+private fun DeckPanel(graph: AppGraph, d: Int, settings: DjDeckSettings, load: DeckLoad, live: State<List<DeckLive>>, frame: DjFrame,
+                      syncMaster: Int, modifier: Modifier) {
+    val dj = graph.dj
     var mode by rememberSaveable { mutableStateOf(PadMode.HOT_CUE) }
     var shift by remember { mutableStateOf(false) }
     val haptics = LocalHaptics.current
@@ -449,16 +525,23 @@ private fun DeckPanel(dj: DjController, d: Int, settings: DjDeckSettings, load: 
                         Row(Modifier.fillMaxWidth().height(padH).padding(vertical = 1.5.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                             for (col in 0..3) {
                                 val i = row * 4 + col
-                                PerformancePad(dj, d, i, mode, shift, live, Modifier.weight(1f).fillMaxHeight())
+                                PerformancePad(graph, d, i, mode, shift, live, Modifier.weight(1f).fillMaxHeight())
                             }
                         }
                     }
                 }
                 // ---- right: tap, tempo fader, range ----
                 Column(Modifier.width(rightW).fillMaxHeight().padding(start = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    SmallKey("TAP", Fx.TextDim, Modifier.fillMaxWidth()) { dj.tap(d); haptics.tick() }
-                    Spacer(Modifier.height(4.dp))
-                    PitchFader(settings, onChange = { dj.setPitch(d, it) }, onReset = { dj.resetPitch(d) },
+                    val synced by remember(d) { derivedStateOf { live.value[d].synced } }
+                    val effPitch by remember(d) { derivedStateOf { live.value[d].effPitch } }
+                    ToggleKey("SYNC", settings.sync, DjColors.play, Modifier.fillMaxWidth().testTag("dj_sync_$d")) { dj.setSync(d, !settings.sync); haptics.tick() }
+                    Spacer(Modifier.height(3.dp))
+                    ToggleKey("MASTER", syncMaster == d, Fx.Amber, Modifier.fillMaxWidth().testTag("dj_master_$d"), small = true) { dj.setSyncMaster(d) }
+                    Spacer(Modifier.height(3.dp))
+                    // while following, the fader shows the tempo SYNC applies and does not move it
+                    PitchFader(if (synced) settings.copy(pitch = effPitch.coerceIn(-settings.pitchRange, settings.pitchRange)) else settings,
+                        locked = synced,
+                        onChange = { if (!synced) dj.setPitch(d, it) }, onReset = { if (!synced) dj.resetPitch(d) },
                         modifier = Modifier.weight(1f).fillMaxWidth().testTag("dj_pitch_$d"))
                     Spacer(Modifier.height(4.dp))
                     SmallKey("±${(settings.pitchRange * 100).toInt()}%", Fx.TextDim, Modifier.fillMaxWidth()) { dj.cyclePitchRange(d) }
@@ -491,43 +574,75 @@ private fun PlayButton(dj: DjController, d: Int, live: State<List<DeckLive>>, mo
 }
 
 @Composable
-private fun PerformancePad(dj: DjController, d: Int, i: Int, mode: PadMode, shift: Boolean, live: State<List<DeckLive>>, modifier: Modifier) {
+private fun PerformancePad(graph: AppGraph, d: Int, i: Int, mode: PadMode, shift: Boolean, live: State<List<DeckLive>>, modifier: Modifier) {
+    val dj = graph.dj
     val haptics = LocalHaptics.current
     val shiftNow by rememberUpdatedState(shift)
-    val lit by remember(d, i, mode) {
+    val djState by dj.state.collectAsState()
+    val drumState by graph.drums.state.collectAsState()
+    val drumPoll = graph.drumPoll.collectAsState()
+    val samplerPad = i + if (shift) 8 else 0
+    val lit by remember(d, i, mode, samplerPad) {
         derivedStateOf {
             val l = live.value[d]
             when (mode) {
                 PadMode.HOT_CUE -> l.hotCues[i] >= 0
-                PadMode.LOOP -> l.loopActive && l.loopOut > l.loopIn && dj.trackBpm(d).let { b ->
+                PadMode.LOOP -> l.loopActive && !l.rolling && l.loopOut > l.loopIn && dj.trackBpm(d).let { b ->
                     val bb = if (b > 0f) b else 120f  // the engine counts beats at 120 BPM while the tempo is unknown
                     abs((l.loopOut - l.loopIn) * bb / 60.0 - LOOP_PADS[i]) < 0.03 * LOOP_PADS[i] + 0.005
                 }
+                PadMode.ROLL -> if (i == 7) l.reverse else l.rolling
                 PadMode.JUMP -> false
+                PadMode.FX -> false
+                PadMode.SAMPLER -> (drumPoll.value.levels.getOrNull(samplerPad) ?: 0f) > 0.02f
             }
         }
     }
-    val base = when (mode) { PadMode.HOT_CUE -> DjColors.pads[i]; PadMode.LOOP -> DjColors.loop; PadMode.JUMP -> Fx.Violet }
+    val fxOn = mode == PadMode.FX && dj.quickFxActive(d, DjFx.QUICK[i].first) && djState.fx.isNotEmpty()
+    val kitPad = drumState.working?.pads?.getOrNull(samplerPad)
+    val base = when (mode) {
+        PadMode.HOT_CUE -> DjColors.pads[i]
+        PadMode.LOOP -> DjColors.loop
+        PadMode.ROLL -> if (i == 7) Fx.Red else DjColors.pads[2]
+        PadMode.JUMP -> Fx.Violet
+        PadMode.FX -> DjColors.pads[5]
+        PadMode.SAMPLER -> if (kitPad == null) Fx.TextFaint else DjColors.pads[(samplerPad + 3) % 8]
+    }
     val label = when (mode) {
         PadMode.HOT_CUE -> "${'A' + i}"
         PadMode.LOOP -> LOOP_PADS[i].let { if (it < 1) "1/${(1 / it).toInt()}" else it.toInt().toString() }
+        PadMode.ROLL -> if (i == 7) "REV" else ROLL_PADS[i].let { if (it < 1) "1/${(1 / it).toInt()}" else it.toInt().toString() }
         PadMode.JUMP -> JUMP_PADS[i].let { (if (it < 0) "◀" else "▶") + abs(it).toInt() }
+        PadMode.FX -> DjFx.QUICK[i].second
+        PadMode.SAMPLER -> kitPad?.let { graph.drums.displayName(it).take(7).uppercase() } ?: "—"
     }
+    val on = lit || fxOn
     PressKey(
         onDown = {
             haptics.tick()
             when (mode) {
                 PadMode.HOT_CUE -> if (shiftNow) dj.deleteHotCue(d, i) else dj.hotCue(d, i)
                 PadMode.LOOP -> if (dj.fresh(d).loopActive && lit) dj.loopExit(d) else dj.autoLoop(d, LOOP_PADS[i])
+                PadMode.ROLL -> if (i == 7) dj.reverse(d, true) else dj.rollStart(d, ROLL_PADS[i])
                 PadMode.JUMP -> dj.beatJump(d, JUMP_PADS[i])
+                PadMode.FX -> dj.quickFx(d, DjFx.QUICK[i].first)
+                PadMode.SAMPLER -> if (kitPad != null) graph.drums.trigger(samplerPad, 1f)
+            }
+        },
+        onUp = {  // momentary modes end on release (always, even if the finger slid off)
+            when (mode) {
+                PadMode.ROLL -> if (i == 7) dj.reverse(d, false) else dj.rollEnd(d)
+                PadMode.SAMPLER -> if (kitPad != null) graph.drums.release(samplerPad)
+                else -> {}
             }
         },
         modifier = modifier.clip(RoundedCornerShape(5.dp))
-            .background(Brush.verticalGradient(if (lit) listOf(base, base.copy(alpha = 0.75f)) else listOf(base.copy(alpha = 0.22f), base.copy(alpha = 0.12f))))
-            .border(1.dp, base.copy(alpha = if (lit) 1f else 0.45f), RoundedCornerShape(5.dp))
+            .background(Brush.verticalGradient(if (on) listOf(base, base.copy(alpha = 0.75f)) else listOf(base.copy(alpha = 0.22f), base.copy(alpha = 0.12f))))
+            .border(1.dp, base.copy(alpha = if (on) 1f else 0.45f), RoundedCornerShape(5.dp))
             .testTag("dj_pad_${d}_$i"),
     ) {
-        Text(label, color = if (lit) Color.Black else base.copy(alpha = 0.9f), fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+        Text(label, color = if (on) Color.Black else base.copy(alpha = 0.9f), fontSize = if (mode == PadMode.SAMPLER || mode == PadMode.FX) 8.sp else 10.sp,
+            fontWeight = FontWeight.Bold, maxLines = 1)
     }
 }
 
@@ -604,10 +719,16 @@ private fun JogWheel(dj: DjController, d: Int, settings: DjDeckSettings, load: D
 private fun JogDisplay(dj: DjController, d: Int, settings: DjDeckSettings, load: DeckLoad, live: State<List<DeckLive>>, frame: DjFrame) {
     val tenths by remember(d) { derivedStateOf { frame.tick.longValue; (frame.pos[d] * 10).toLong() } }
     val len = max(load.durationS, live.value[d].length)
-    val bpm = dj.deckBpm(d)
+    val (bt, tag) = bpmText(dj, d, load)
+    val synced by remember(d) { derivedStateOf { live.value[d].synced } }
+    val pitch = if (synced) live.value[d].effPitch else settings.pitch
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(if (bpm > 0f) "%.1f".format(bpm) else "--.-", color = Fx.Text, fontFamily = Fx.Mono, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-        Text("%+.1f%% ±%d".format(settings.pitch * 100, (settings.pitchRange * 100).toInt()), color = Fx.TextDim, fontSize = 8.sp)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (tag.isNotEmpty() && tag != "ANALISANDO") Text(tag, color = Fx.Amber, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+            Text(bt, color = Fx.Text, fontFamily = Fx.Mono, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+        }
+        Text((if (synced) "SYNC " else "") + "%+.1f%% ±%d".format(pitch * 100, (settings.pitchRange * 100).toInt()),
+            color = if (synced) DjColors.play else Fx.TextDim, fontSize = 8.sp)
         Text(tenthsText(tenths / 10.0), color = Fx.Text, fontFamily = Fx.Mono, fontSize = 10.sp)
         Text("-" + tenthsText(max(0.0, len - tenths / 10.0)), color = DjColors.deck[d], fontFamily = Fx.Mono, fontSize = 10.sp)
     }
@@ -620,7 +741,7 @@ private fun tenthsText(s: Double): String {
 
 /** Tempo fader (Pioneer convention: down = faster). Relative drag, centre detent, double tap = 0. */
 @Composable
-private fun PitchFader(settings: DjDeckSettings, onChange: (Float) -> Unit, onReset: () -> Unit, modifier: Modifier) {
+private fun PitchFader(settings: DjDeckSettings, onChange: (Float) -> Unit, onReset: () -> Unit, modifier: Modifier, locked: Boolean = false) {
     val cur by rememberUpdatedState(settings)
     val change by rememberUpdatedState(onChange)
     var acc by remember { mutableFloatStateOf(0f) }
@@ -643,12 +764,14 @@ private fun PitchFader(settings: DjDeckSettings, onChange: (Float) -> Unit, onRe
         drawRoundRect(Brush.verticalGradient(listOf(Color(0xFFDADDE5), Color(0xFF8A8F9C)), startY = y - 12f, endY = y + 12f),
             Offset(w * 0.1f, y - 12f), Size(w * 0.8f, 24f), androidx.compose.ui.geometry.CornerRadius(4f))
         drawLine(if (cur.pitch == 0f) DjColors.play else Color.Black, Offset(w * 0.1f, y), Offset(w * 0.9f, y), 2f)
+        if (locked) drawRect(DjColors.play.copy(alpha = 0.18f), size = size)  // following the master: tempo set by SYNC
     }
 }
 
 // ==================================================================================== mixer
 @Composable
-private fun MixerPanel(dj: DjController, decks: List<DjDeckSettings>, crossfader: Float, curve: Int, masterDb: Float, live: State<List<DeckLive>>, modifier: Modifier) {
+private fun MixerPanel(dj: DjController, decks: List<DjDeckSettings>, crossfader: Float, curve: Int, masterDb: Float, samplerDb: Float,
+                       live: State<List<DeckLive>>, modifier: Modifier) {
     Column(modifier.clip(RoundedCornerShape(8.dp)).background(Color(0xFF101318)).border(1.dp, Fx.Line, RoundedCornerShape(8.dp)).padding(4.dp)) {
         Row(Modifier.fillMaxWidth().weight(1f)) {
             ChannelStrip(dj, 0, decks[0], live, Modifier.weight(1f).fillMaxHeight())
@@ -663,6 +786,9 @@ private fun MixerPanel(dj: DjController, decks: List<DjDeckSettings>, crossfader
                 }
                 Spacer(Modifier.height(4.dp))
                 val curveName = listOf("SUAVE", "LINEAR", "CORTE")[curve.coerceIn(0, 2)]
+                DjKnob("SAMPLER", (samplerDb + 40f) / 46f, bipolar = false, color = DjColors.pads[3], onChange = { dj.setSamplerGain(it * 46f - 40f) },
+                    onReset = { dj.setSamplerGain(0f) }, size = 24.dp)
+                Spacer(Modifier.height(2.dp))
                 Text("CURVA", color = Fx.TextFaint, fontSize = 7.sp)
                 SmallKey(curveName, Fx.TextDim, Modifier.fillMaxWidth()) { dj.setCurve((curve + 1) % 3) }
             }
@@ -693,7 +819,7 @@ private fun ChannelStrip(dj: DjController, d: Int, k: DjDeckSettings, live: Stat
 
 /** Compact rotary control: vertical drag (full range over ~150 dp), double tap resets. [value] 0..1. */
 @Composable
-private fun DjKnob(label: String, value: Float, bipolar: Boolean, color: Color, onChange: (Float) -> Unit, onReset: () -> Unit, size: Dp = 26.dp) {
+internal fun DjKnob(label: String, value: Float, bipolar: Boolean, color: Color, onChange: (Float) -> Unit, onReset: () -> Unit, size: Dp = 26.dp) {
     val cur by rememberUpdatedState(value)
     val change by rememberUpdatedState(onChange)
     var acc by remember { mutableFloatStateOf(0f) }
@@ -727,7 +853,7 @@ private fun DjKnob(label: String, value: Float, bipolar: Boolean, color: Color, 
 
 /** Channel fader (0..1), relative drag so touching it never jumps the level. */
 @Composable
-private fun ChannelFader(value: Float, onChange: (Float) -> Unit, color: Color, modifier: Modifier) {
+internal fun ChannelFader(value: Float, onChange: (Float) -> Unit, color: Color, modifier: Modifier) {
     val cur by rememberUpdatedState(value)
     val change by rememberUpdatedState(onChange)
     var acc by remember { mutableFloatStateOf(0f) }
@@ -809,10 +935,20 @@ private fun Meter(peak: () -> Float, modifier: Modifier) {
 
 // ==================================================================================== small keys
 @Composable
-private fun SmallKey(text: String, color: Color, modifier: Modifier = Modifier, onClick: () -> Unit) {
+internal fun SmallKey(text: String, color: Color, modifier: Modifier = Modifier, onClick: () -> Unit) {
     Box(modifier.height(20.dp).clip(RoundedCornerShape(4.dp)).background(Fx.Panel3).border(1.dp, color.copy(alpha = 0.45f), RoundedCornerShape(4.dp))
         .clickable(onClick = onClick).padding(horizontal = 6.dp), contentAlignment = Alignment.Center) {
         Text(text, color = color, fontSize = 9.sp, fontWeight = FontWeight.Bold, maxLines = 1, textAlign = TextAlign.Center)
+    }
+}
+
+@Composable
+internal fun ToggleKey(text: String, on: Boolean, color: Color, modifier: Modifier = Modifier, small: Boolean = false, onClick: () -> Unit) {
+    Box(modifier.height(if (small) 16.dp else 20.dp).clip(RoundedCornerShape(4.dp)).background(if (on) color else Fx.Panel3)
+        .border(1.dp, color.copy(alpha = if (on) 1f else 0.45f), RoundedCornerShape(4.dp))
+        .clickable(onClick = onClick).padding(horizontal = if (small) 1.dp else 5.dp), contentAlignment = Alignment.Center) {
+        Text(text, color = if (on) Color.Black else color, fontSize = if (small) 6.5.sp else 9.sp, fontWeight = FontWeight.Bold, maxLines = 1,
+            softWrap = false)
     }
 }
 
@@ -825,7 +961,7 @@ private fun RoundKey(text: String, color: Color, size: Dp, fontSize: TextUnit = 
 
 /** Acts on touch-down (no tap delay: DJ timing), with a guaranteed release callback. */
 @Composable
-private fun PressKey(onDown: () -> Unit, onUp: () -> Unit = {}, modifier: Modifier, content: @Composable () -> Unit) {
+internal fun PressKey(onDown: () -> Unit, onUp: () -> Unit = {}, modifier: Modifier, content: @Composable () -> Unit) {
     val down by rememberUpdatedState(onDown)
     val up by rememberUpdatedState(onUp)
     Box(modifier.pointerInput(Unit) {

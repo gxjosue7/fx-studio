@@ -857,6 +857,14 @@ class DjController(
         })
     }
 
+    /** A file of the app (a mix recording) on a deck: added to the library as a normal track. */
+    fun loadFile(path: String, title: String, durationMs: Long, d: Int): Boolean {
+        val uri = "file://$path"
+        val id = DjLibrary.idFor(uri)
+        if (entry(id) == null) edit { s -> s.copy(library = s.library + DjTrackEntry(id, uri, title, "FX Studio", "", durationMs, addedAt = clock())) }
+        return load(d, id)
+    }
+
     fun removeTrack(id: String) {
         val e = entry(id) ?: return
         edit { s -> s.copy(library = s.library.filter { it.id != id }, marks = s.marks - id, history = s.history.filter { it != id }) }

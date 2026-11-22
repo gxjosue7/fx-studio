@@ -9,6 +9,7 @@ import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.test.core.app.ApplicationProvider
@@ -50,6 +51,7 @@ class DjUiTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
     private val outDir = File("build/screenshots").apply { mkdirs() }
     private val bridge = FakeDjBridge { System.nanoTime() }
+    private val drums = FakeDrumBridge()
     private val started = mutableListOf<SourceKind>()
     private var stops = 0
     private val actions = UiActions({ started += it }, { stops++ }, { it(false) }, {}, {}, {})
@@ -59,14 +61,16 @@ class DjUiTest {
         val app = ApplicationProvider.getApplicationContext<Application>()
         val f = File(app.filesDir, "dj.json")
         if (seed != null) DjStore(f, null).save(seed) else f.delete()
-        return AppGraph(app, loadCatalog(), loadPads(), loadDrums(),
+        return AppGraph(app, loadCatalog(), loadPads(), loadDrums(), drumBridgeOverride = drums,
             djBridgeOverride = bridge, djDecoderOverride = FakeDecoder(frames = 44100 * 200, music = true), djLibraryOverride = FakeLibrary())
     }
 
     private val tracks: DjState = DjState(library = listOf("Noite Quente" to "DJ Lua", "Groove Paulista" to "Bruno K", "Céu de Abril" to "Mar Azul")
         .mapIndexed { i, (t, a) ->
             val uri = "content://docs/$i.mp3"
-            DjTrackEntry(DjLibrary.idFor(uri), uri, t, a, "", 200_000L, addedAt = i.toLong(), bpm = listOf(124f, 126f, 0f)[i])
+            DjTrackEntry(DjLibrary.idFor(uri), uri, t, a, "", 200_000L, addedAt = i.toLong(), bpm = listOf(124f, 126f, 0f)[i],
+                firstBeat = listOf(0.1, 0.3, 0.0)[i], bpmSource = if (i < 2) 1 else 0, bpmConfidence = listOf(0.95f, 0.55f, 0f)[i],
+                analysisVersion = com.fxstudio.app.state.DjController.ANALYSIS_VERSION)
         })
 
     /** As if the service had started the DJ source (the real service needs a device). */
@@ -208,6 +212,157 @@ class DjUiTest {
         assertEquals("DJ engine stopped on exit", 1, stops)
     }
 
+    /** Taps the pad-mode tab [label] of a deck (two decks: the n-th node is deck n). */
+    private fun padMode(deck: Int, label: String) {
+        compose.onAllNodesWithText(label, useUnmergedTree = true)[deck].performClick()
+        compose.waitForIdle()
+    }
+
+    private fun loadBoth(g: AppGraph) {
+        g.dj.load(0, tracks.library[0].id); waitLoaded(g, 0)
+        g.dj.load(1, tracks.library[1].id); waitLoaded(g, 1)
+    }
+
+    @Test fun syncQuantizeAndRecordFromTheScreen() {
+        val g = graph(tracks)
+        engineRunning()
+        render(g)
+        loadBoth(g)
+        compose.onNodeWithTag("dj_sync_1").performClick()
+        compose.waitForIdle()
+        assertEquals(1f, bridge.params[1 to com.fxstudio.app.state.DjParam.SYNC]!!, 0f)
+        assertEquals(0f, bridge.globals[com.fxstudio.app.state.DjParam.G_SYNC_MASTER]!!, 0f)  // A leads
+        compose.onNodeWithTag("dj_quantize").performClick()
+        compose.waitForIdle()
+        assertEquals(0f, bridge.globals[com.fxstudio.app.state.DjParam.G_QUANTIZE]!!, 0f)
+        compose.onNodeWithTag("dj_rec").performClick()
+        compose.waitForIdle()
+        assertTrue("recording started", g.djRecorder.active && bridge.recPath != null)
+        compose.onNodeWithTag("dj_rec").performClick()  // while recording: opens the recordings panel (never stops by accident)
+        compose.waitForIdle()
+        compose.onNodeWithTag("dj_panel_rec").assertExists()
+        assertTrue(g.djRecorder.active)
+        compose.onNodeWithTag("dj_rec_stop").performClick()
+        compose.waitForIdle()
+        assertFalse(g.djRecorder.active)
+    }
+
+    @Test fun rollReverseFxAndSamplerPads() {
+        val g = graph(tracks)
+        engineRunning()
+        render(g)
+        loadBoth(g)
+        padMode(0, "ROLL")
+        bridge.commands.clear()
+        compose.onNodeWithTag("dj_pad_0_2").performTouchInput { down(center) }
+        assertTrue(bridge.decks[0].rolling)
+        compose.onNodeWithTag("dj_pad_0_2").performTouchInput { up() }
+        assertFalse("roll ends on release", bridge.decks[0].rolling)
+        assertEquals(0.25, bridge.commands.first { it.second == DjCmd.ROLL_START }.third, 0.0)
+        compose.onNodeWithTag("dj_pad_0_7").performTouchInput { down(center) }
+        assertTrue(bridge.decks[0].reverse)
+        compose.onNodeWithTag("dj_pad_0_7").performTouchInput { up() }
+        assertFalse(bridge.decks[0].reverse)
+        // a finger sliding off the pad still ends the roll
+        compose.onNodeWithTag("dj_pad_0_3").performTouchInput { down(center); moveBy(androidx.compose.ui.geometry.Offset(400f, 300f)); up() }
+        assertFalse(bridge.decks[0].rolling)
+        padMode(1, "FX")
+        compose.onNodeWithTag("dj_pad_1_2").performTouchInput { down(center); up() }  // FLANGER
+        assertTrue(g.dj.quickFxActive(1, "flanger"))
+        assertEquals(g.dj.fxCatalog!!.def("flanger")!!.slot, bridge.fx[1 to 0])
+        assertTrue(bridge.fxOn[1 to 0]!!)
+        compose.onNodeWithTag("dj_pad_1_2").performTouchInput { down(center); up() }
+        assertFalse(g.dj.quickFxActive(1, "flanger"))
+        padMode(0, "SMPL")
+        drums.calls.clear()
+        compose.onNodeWithTag("dj_pad_0_0").performTouchInput { down(center); up() }
+        assertEquals(listOf("trigger:0:1.0", "release:0"), drums.calls.filter { it.startsWith("trigger") || it.startsWith("release") })
+    }
+
+    @Test fun samplerPadsNeverFireWithoutATouch() {
+        val g = graph(tracks)
+        engineRunning()
+        val restore = androidx.compose.ui.test.junit4.StateRestorationTester(compose)
+        val nav = MutableStateFlow<Tab?>(Tab.DJ)
+        restore.setContent { FxTheme { AppRoot(g, actions, nav) } }
+        compose.waitForIdle()
+        loadBoth(g)
+        padMode(0, "SMPL"); padMode(1, "SMPL")
+        drums.calls.clear()
+        // recompositions from engine updates, mixer moves and state restoration must not trigger anything
+        repeat(20) { bridge.decks[0].pos += 0.5; g.dj.poll(); g.dj.setFader(1, 0.5f + it * 0.01f); compose.waitForIdle() }
+        restore.emulateSavedInstanceStateRestore()  // rotation / process-kept restore: SMPL mode comes back
+        compose.waitForIdle()
+        compose.onAllNodesWithText("SMPL", useUnmergedTree = true)[0].assertExists()
+        repeat(5) { g.dj.poll(); compose.waitForIdle() }
+        // panels over the pads swallow touches
+        compose.onNodeWithTag("dj_panel").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithTag("dj_pad_0_0").performTouchInput { down(center); up() }
+        compose.onNodeWithTag("dj_pad_1_5").performTouchInput { down(center); up() }
+        assertTrue("no involuntary drum hit: ${drums.calls}", drums.calls.none { it.startsWith("trigger") })
+        assertTrue(bridge.commands.none { it.second == DjCmd.PLAY })
+    }
+
+    @Test fun panelsEditEffectsGridAndSampler() {
+        val g = graph(tracks)
+        engineRunning()
+        render(g)
+        loadBoth(g)
+        compose.onNodeWithTag("dj_panel").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithTag("dj_panel_fx").assertExists()
+        compose.onNodeWithTag("dj_fx_slot_2_0").performClick()  // master slot 1
+        compose.waitForIdle()
+        compose.onNodeWithTag("dj_fx_pick_echo").performClick()
+        compose.waitForIdle()
+        assertEquals(g.dj.fxCatalog!!.def("echo")!!.slot, bridge.fx[100 to 0])
+        compose.onNodeWithTag("dj_fx_on_2_0").performClick()
+        compose.waitForIdle()
+        assertTrue(bridge.fxOn[100 to 0]!!)
+        // beat grid tab: x2, 1 here
+        compose.onNodeWithTag("dj_tab_grid").performClick()
+        compose.waitForIdle()
+        compose.onAllNodesWithText("×2")[0].performClick()
+        compose.waitForIdle()
+        assertEquals(248f, g.dj.entry(tracks.library[0].id)!!.bpm, 0.01f)
+        bridge.decks[0].pos = 9.0
+        compose.onNodeWithTag("dj_grid_down_0").performClick()
+        compose.waitForIdle()
+        val bar = 4 * 60.0 / 248.0
+        assertEquals(9.0 % bar, g.dj.entry(tracks.library[0].id)!!.firstBeat, 1e-6)
+        // sampler tab: quantize 1/4
+        compose.onNodeWithTag("dj_tab_sampler").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithTag("dj_smp_q_3").performClick()
+        compose.waitForIdle()
+        assertEquals(3, g.dj.state.value.sampler.quantize)
+        compose.onNodeWithTag("dj_panel_close").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithTag("dj_panel_fx").assertDoesNotExist()
+    }
+
+    @Test fun screenshotPanels() {
+        val g = graph(tracks)
+        engineRunning()
+        g.dj.load(0, tracks.library[0].id); g.dj.load(1, tracks.library[1].id)
+        val t0 = System.currentTimeMillis()
+        while (g.dj.loads.value.any { it.decoding } && System.currentTimeMillis() - t0 < 15_000) Thread.sleep(20)
+        g.dj.setFxEffect(0, 0, "drum_delay"); g.dj.setFxEnabled(0, 0, true)
+        g.dj.setFxEffect(0, 1, "flanger"); g.dj.setFxBeats(0, 1, 2f)
+        g.dj.setFxEffect(com.fxstudio.app.state.DjFx.MASTER, 0, "hall_reverb"); g.dj.setFxEnabled(com.fxstudio.app.state.DjFx.MASTER, 0, true)
+        g.dj.setFxEffect(1, 0, "filter_sweep")
+        render(g)
+        compose.onNodeWithTag("dj_panel").performClick()
+        shot("32-dj-efeitos")
+        compose.onNodeWithTag("dj_tab_sampler").performClick()
+        shot("33-dj-sampler")
+        compose.onNodeWithTag("dj_tab_grid").performClick()
+        shot("34-dj-bpm-grade")
+        compose.onNodeWithTag("dj_tab_rec").performClick()
+        shot("35-dj-gravacoes")
+    }
+
     @Test fun screenshotDjMode() {
         val g = graph(tracks)
         engineRunning()
@@ -219,6 +374,7 @@ class DjUiTest {
         bridge.decks[1].apply { pos = 41.7; cue = 8.0; hot[0] = 8.0; hot[3] = 72.0; loop = true }
         g.dj.setPitch(0, 0.016f); g.dj.setPitch(1, -0.032f)
         g.dj.setEq(1, 0, -0.6f); g.dj.setFilter(1, 0.35f); g.dj.setCrossfader(-0.25f); g.dj.setFader(1, 0.7f)
+        g.dj.setSync(1, true)
         g.dj.poll()
         render(g)
         shot("30-dj-mode")
