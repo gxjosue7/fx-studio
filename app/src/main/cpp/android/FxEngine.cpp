@@ -96,6 +96,8 @@ FxEngine::FxEngine() {
     l_.assign(kMaxChunk, 0.0f);
     r_.assign(kMaxChunk, 0.0f);
     pushScratch_.assign(kMaxChunk * 2, 0.0f);
+    smpL_.assign(kMaxChunk, 0.0f);
+    smpR_.assign(kMaxChunk, 0.0f);
 }
 
 int FxEngine::openOutput(int sampleRate, bool shared) {
@@ -297,11 +299,29 @@ oboe::DataCallbackResult FxEngine::onAudioReady(oboe::AudioStream* stream, void*
             const bool bypass = chain_.getGlobal(GlobalParam::Bypass) > 0.5f;
             pads_.render(l, r, n, bypass, chain_.getGlobal(GlobalParam::GlobalIntensity));
             drums_.setBypass(bypass);
+            drums_.setExternalClock(false, 0.0, 0.0);
             drums_.renderAdd(l, r, n);  // drum pads + drum machine, mixed before the master stage
         } else if (src == Source::Dj) {
             std::fill(l, l + n, 0.0f);
             std::fill(r, r + n, 0.0f);
             dj_.renderAdd(l, r, n);  // two decks + DJ mixer, then the shared master stage
+            // Sampler: the same DrumEngine (kits, samples, drum machine) on the decks' beat clock.
+            double cb = 0.0, cbpf = 0.0;
+            const bool cv = dj_.beatClock(cb, cbpf);
+            float* sl = smpL_.data();
+            float* sr = smpR_.data();
+            std::fill(sl, sl + n, 0.0f);
+            std::fill(sr, sr + n, 0.0f);
+            drums_.setBypass(false);
+            drums_.setExternalClock(cv, cb, cbpf);
+            drums_.renderAdd(sl, sr, n);
+            const float g1 = samplerGain_.load(std::memory_order_relaxed), g0 = samplerGainCur_;
+            for (int i = 0; i < n; ++i) {
+                const float g = g0 + (g1 - g0) * (float)(i + 1) / (float)n;  // ramped: no zipper noise
+                l[i] += sl[i] * g;
+                r[i] += sr[i] * g;
+            }
+            samplerGainCur_ = g1;
         } else if (src == Source::Test) {
             const int64_t before = test_.lastClickSample();
             test_.render(l, r, n);
@@ -328,6 +348,7 @@ oboe::DataCallbackResult FxEngine::onAudioReady(oboe::AudioStream* stream, void*
         first = false;
         if (src == Source::Pads || src == Source::Dj) chain_.processMaster(l, r, n);
         else chain_.process(l, r, n);
+        if (src == Source::Dj) rec_.push(l, r, n);  // final DJ mix (decks + FX + sampler), never other apps
         // Measurement click (after the chain so effects never alter it).
         if (injectClick_.exchange(false, std::memory_order_acq_rel)) {
             clickPos_ = 0;

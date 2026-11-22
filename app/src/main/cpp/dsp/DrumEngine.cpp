@@ -37,6 +37,7 @@ const GlobalSpec kGlobalSpecs[] = {
     {"reverb_size", 0, 1, 0.45f}, {"reverb_decay", 0.2f, 8, 1.4f}, {"reverb_damping", 0, 1, 0.5f},
     {"delay_return", 0, 1, 0.6f}, {"delay_division", 0, 5, 2}, {"delay_feedback", 0, 0.9f, 0.35f},
     {"delay_tone", 800, 16000, 5000}, {"random_perc", 0, 1, 0}, {"humanize", 0, 1, 0},
+    {"sync_deck", 0, 1, 0}, {"pad_quantize", 0, 4, 0},
 };
 constexpr int kNamedGlobals = (int)(sizeof(kGlobalSpecs) / sizeof(kGlobalSpecs[0]));
 static_assert(kNamedGlobals == DrumEngine::kGroupVolume0, "global table out of sync");
@@ -772,13 +773,33 @@ void DrumEngine::renderAdd(float* l, float* r, int n) {
     int off = 0;
     while (off < n) {
         const int c = std::min(kMaxBlock, n - off);
+        blockBeat_ = extBeat_ + (double)off * extBpf_;
         processBlock(l + off, r + off, c);
         off += c;
     }
 }
 
+// Live one-shot hit with pad quantize on, during DJ playback: wait for the next grid point of the
+// master deck (a hit up to 30 ms after a grid point is just late and plays at once).
+bool DrumEngine::deferToGrid(const Event& e) {
+    const int qi = (int)(globals_[kPadQuantize].load(std::memory_order_relaxed) + 0.5f);
+    if (qi <= 0 || !extValid_ || e.kind != 0 || e.fromFx || e.recipe != -1 || e.pad < 0 || e.pad >= kMaxPads) return false;
+    const Pad& p = *pads_[(size_t)e.pad];
+    if ((int)(p.get(kMode) + 0.5f) != kOneShot) return false;  // gate/repeat pads stay immediate (release must match)
+    static const double kQ[5] = {0.0, 0.25, 0.5, 1.0, 4.0};
+    const double q = kQ[std::min(qi, 4)];
+    const double prev = std::floor(blockBeat_ / q + 1e-9) * q;
+    if ((blockBeat_ - prev) / extBpf_ / (double)sr_ < 0.030) return false;
+    Event x = e;
+    x.at = (prev + q - blockBeat_) / extBpf_;
+    schedule(x);
+    return true;
+}
+
 void DrumEngine::processBlock(float* outL, float* outR, int n) {
-    const float bpm = clampf(globals_[kBpm].load(std::memory_order_relaxed), 20.0f, 400.0f);
+    const bool deckSync = extValid_ && globals_[kSyncDeck].load(std::memory_order_relaxed) > 0.5f;
+    const float bpm = deckSync ? clampf((float)(extBpf_ * (double)sr_ * 60.0), 20.0f, 400.0f)
+                               : clampf(globals_[kBpm].load(std::memory_order_relaxed), 20.0f, 400.0f);
     const bool byp = bypass_.load(std::memory_order_relaxed);
     const double newLen = (double)sr_ * 60.0 / bpm / 4.0;
     if (newLen != stepLen_) {
@@ -825,6 +846,7 @@ void DrumEngine::processBlock(float* outL, float* outR, int n) {
                 continue;
             }
             e.at = -1.0;  // live event
+            if (deferToGrid(e)) continue;
             handleEvent(e, 0);
         }
     }
@@ -841,6 +863,16 @@ void DrumEngine::processBlock(float* outL, float* outR, int n) {
         curStepPub_.store(-1, std::memory_order_relaxed);
         for (int i = 0; i < kSched; ++i) if (schedUsed_[i] && sched_[i].kind == 4) { schedUsed_[i] = false; --schedCount_; }
         cancelOrigin(kSequencer);  // echoes / rolls / humanised hits spawned by the pattern
+    }
+    if (seqPlaying_ && deckSync) {
+        // follow the deck: the next 16th of the deck's grid is the next step (step 0 on a bar line)
+        const int steps = std::max(1, std::min(kMaxSteps, (int)globals_[kSteps].load(std::memory_order_relaxed)));
+        const double sp = blockBeat_ * 4.0;
+        double nextStep = std::ceil(sp - 1e-9);
+        const double offset = (nextStep - sp) / (4.0 * extBpf_);
+        seqPhase_ = stepLen_ - offset;
+        const long ns = (long)nextStep;
+        seqStep_ = (int)(((ns - 1) % steps + steps) % steps);
     }
     if (seqPlaying_) {
         const int steps = std::max(1, std::min(kMaxSteps, (int)globals_[kSteps].load(std::memory_order_relaxed)));

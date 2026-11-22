@@ -6,6 +6,7 @@
 
 #include "../dsp/Analysis.h"
 #include "../dsp/DjAnalysis.h"
+#include "../dsp/DjSelfTest.h"
 #include "FxEngine.h"
 
 using fx::FxEngine;
@@ -355,6 +356,39 @@ FX_JNI(void, nativeDjSetFxParam)(JNIEnv*, jobject, jint target, jint slot, jint 
 }
 
 FX_JNI(void, nativeDjPauseAll)(JNIEnv*, jobject) { FxEngine::instance().dj().pauseAll(); }
+
+// Offline engine self-test on this device (Validation Lab, mode J). Returns the ids of failed effects.
+FX_JNI(jstring, nativeDjSelfTest)(JNIEnv* env, jobject, jstring tmpDir, jdoubleArray out) {
+    const char* dir = env->GetStringUTFChars(tmpDir, nullptr);
+    fx::DjSelfTestResult r;
+    fx::runDjSelfTest(dir, r);
+    env->ReleaseStringUTFChars(tmpDir, dir);
+    double tmp[17] = {r.bpmFound, r.bpmError, r.gridErrorMs, r.confidence, r.positionErrorMs, r.syncErrorMs, r.eqKillDb, r.xfCenterDb,
+                      (double)r.fxTested, (double)r.fxFailed, r.samplerQuantizeErrorMs, r.recFrames, r.recExpected, r.recDropped,
+                      r.recHeaderOk ? 1.0 : 0.0, r.cpuRealtime, r.elapsedMs};
+    env->SetDoubleArrayRegion(out, 0, std::min<jsize>(env->GetArrayLength(out), 17), tmp);
+    return env->NewStringUTF(r.fxFailedIds);
+}
+
+FX_JNI(void, nativeDjSetSamplerGain)(JNIEnv*, jobject, jfloat db) { FxEngine::instance().setSamplerGainDb(db); }
+
+// ---- mix recorder (final DJ output) ----
+FX_JNI(jint, nativeRecStart)(JNIEnv* env, jobject, jstring path) {
+    const char* p = env->GetStringUTFChars(path, nullptr);
+    auto& e = FxEngine::instance();
+    const int rc = e.recorder().start(p, e.sampleRate() > 0 ? e.sampleRate() : 48000);
+    env->ReleaseStringUTFChars(path, p);
+    return rc;
+}
+FX_JNI(void, nativeRecPause)(JNIEnv*, jobject, jboolean on) { FxEngine::instance().recorder().pause(on == JNI_TRUE); }
+FX_JNI(jlong, nativeRecStop)(JNIEnv*, jobject) { return (jlong)FxEngine::instance().recorder().stop(); }
+FX_JNI(void, nativeRecCancel)(JNIEnv*, jobject) { FxEngine::instance().recorder().cancel(); }
+// [state, frames, dropped, errno, sampleRate, limitReached]
+FX_JNI(void, nativeRecStatus)(JNIEnv* env, jobject, jlongArray out) {
+    auto& r = FxEngine::instance().recorder();
+    jlong tmp[6] = {r.state(), r.frames(), (jlong)r.dropped(), r.error(), r.sampleRate(), r.limitReached() ? 1 : 0};
+    env->SetLongArrayRegion(out, 0, std::min<jsize>(env->GetArrayLength(out), 6), tmp);
+}
 
 FX_JNI(void, nativeDjCollect)(JNIEnv*, jobject) { FxEngine::instance().dj().collect(); }
 

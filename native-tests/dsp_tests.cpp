@@ -945,6 +945,7 @@ static void testPads() {
 #include "drum_tests.inc"
 #include "dj_tests.inc"
 #include "dj_analysis_tests.inc"
+#include "dj_sampler_rec_tests.inc"
 
 int main(int argc, char** argv) {
     const char* dump = argc > 1 ? argv[1] : nullptr;
@@ -997,6 +998,9 @@ int main(int argc, char** argv) {
                        {"dj: roll and reverse with slip", djtest::testRollAndReverse},
                        {"dj: sync (tempo + phase, drift, x2, jumps)", djtest::testSync},
                        {"dj: beat clock", djtest::testBeatClock},
+                       {"dj: mix recorder", djrtest::testRecorder},
+                       {"dj: sampler on the deck clock", djrtest::testSamplerOnDeckClock},
+                       {"dj: device self-test", djrtest::testSelfTest},
                        {"dj analysis: known tempos, grid, downbeat", djatest::testKnownTempos},
                        {"dj analysis: variable tempo, noise, silence", djatest::testVariableTempoAndNoBeat},
                        {"dj analysis: noise bed, intro, speed", djatest::testRobustness},

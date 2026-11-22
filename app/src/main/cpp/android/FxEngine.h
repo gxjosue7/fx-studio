@@ -3,7 +3,9 @@
 
 #include <oboe/Oboe.h>
 
+#include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <memory>
 #include <mutex>
 #include <vector>
@@ -11,6 +13,7 @@
 #include "../dsp/DjEngine.h"
 #include "../dsp/DrumEngine.h"
 #include "../dsp/FxChain.h"
+#include "../dsp/MixRecorder.h"
 #include "../dsp/PadBank.h"
 #include "../dsp/SpscRing.h"
 #include "../dsp/TestSignal.h"
@@ -36,6 +39,10 @@ public:
     PadBank& pads() { return pads_; }
     DrumEngine& drums() { return drums_; }
     DjEngine& dj() { return dj_; }
+    MixRecorder& recorder() { return rec_; }
+    int sampleRate() const { return (int)sr_; }
+    // DJ Mode: level of the sampler (drum pads / drum machine) in the DJ mix, dB.
+    void setSamplerGainDb(float db) { samplerGain_.store(std::pow(10.0f, std::max(-60.0f, std::min(6.0f, db)) / 20.0f)); }
     int start(Source source, int sampleRate);
     void stop();
     bool running() const { return running_.load(); }
@@ -80,7 +87,10 @@ private:
     float sr_ = 48000.0f;
     bool chainPrepared_ = false;
 
-    std::vector<float> l_, r_, pushScratch_;
+    std::vector<float> l_, r_, pushScratch_, smpL_, smpR_;
+    MixRecorder rec_;
+    std::atomic<float> samplerGain_{1.0f};
+    float samplerGainCur_ = 1.0f;
 
     // statistics
     std::atomic<uint32_t> underruns_{0}, skips_{0}, restarts_{0};

@@ -51,7 +51,10 @@ public:
     enum Global : int {
         kBpm = 0, kSwing, kSteps, kLoop, kPlaying, kRecord, kQuantize, kMasterVolume,
         kReverbReturn, kReverbSize, kReverbDecay, kReverbDamping, kDelayReturn, kDelayDivision, kDelayFeedback,
-        kDelayTone, kRandomPerc, kHumanize, kGroupVolume0, kGroupMute0 = kGroupVolume0 + kGroups, kGlobalCount = kGroupMute0 + kGroups
+        kDelayTone, kRandomPerc, kHumanize,
+        kSyncDeck,      // 1 = the drum machine follows the DJ beat clock (tempo + bar phase)
+        kPadQuantize,   // live pad hits wait for the DJ grid: 0 off, 1 = 1/16, 2 = 1/8, 3 = 1/4, 4 = 1 bar
+        kGroupVolume0, kGroupMute0 = kGroupVolume0 + kGroups, kGlobalCount = kGroupMute0 + kGroups
     };
     enum Perform : int { kPerfSnareRoll = 0, kPerfKickRoll, kPerfHatRoll, kPerfFill, kPerfCount };
 
@@ -120,6 +123,13 @@ public:
 
     // ---- audio thread ----
     void renderAdd(float* l, float* r, int n);
+    // DJ Mode: beat position of the master deck at the start of the next renderAdd (valid = a deck
+    // with a beat grid is playing). Pads/Independent Mode pass valid = false.
+    void setExternalClock(bool valid, double beat, double beatsPerFrame) {
+        extValid_ = valid && beatsPerFrame > 0.0;
+        extBeat_ = beat;
+        extBpf_ = beatsPerFrame;
+    }
 
 private:
     struct Pad;
@@ -155,9 +165,12 @@ private:
     int findPadInGroup(int group, int nth) const;
     double beatsToSamples(double beats) const;
     void stopNow();
+    bool deferToGrid(const Event& e);
     float rand01();
     void randomPerc(int offset, float vel);
     static constexpr int kSeqHit = -3;  // Event::recipe marker for sequencer steps
+    bool extValid_ = false;
+    double extBeat_ = 0.0, extBpf_ = 0.0, blockBeat_ = 0.0;
 
     float sr_ = 48000.0f;
     bool prepared_ = false;
