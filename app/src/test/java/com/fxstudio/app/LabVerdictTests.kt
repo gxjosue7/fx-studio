@@ -92,4 +92,43 @@ class LabVerdictTests {
         val partial = drumRun().let { it.copy(answers = it.answers - "q_background") }
         assertEquals(Verdict.INFO, verdict(partial).first)
     }
+
+    // ---- mode J (DJ Mode) ----
+    private val djSteps = listOf("dj_selftest", "dj_live", "route", "dj_background", "dj_screen_off", "interruption", "dj_soak")
+    private fun djAnswers() = LabProtocol.djQuestions.associate { it.id to it.goodAnswer }
+    private fun djRun(vararg override: Pair<String, Verdict>): LabRun {
+        val st = djSteps.associateWith { Verdict.PASS }.toMutableMap()
+        st["latency"] = Verdict.INFO
+        override.forEach { (k, v) -> st[k] = v }
+        return LabRun(LabMode.J_DJ, 0, steps = st.mapValues { (k, v) -> StepResult(k, v, "") }, answers = djAnswers())
+    }
+
+    @Test fun modeJNeedsEveryStepAndTheListener() {
+        assertEquals(Verdict.PASS, verdict(djRun()).first)
+        // incomplete questionnaire: never a verdict
+        assertEquals(Verdict.INFO, verdict(djRun().copy(answers = djAnswers() - "q_rec")).first)
+        // a step that was not executed is never approved
+        for (id in djSteps) {
+            val r = djRun().let { it.copy(steps = it.steps - id) }
+            val (v, why) = verdict(r)
+            assertEquals("$id missing", Verdict.FAIL, v)
+            assertTrue(why.contains("não foi executado"))
+            assertEquals(Verdict.FAIL, verdict(djRun(id to Verdict.SKIPPED)).first)
+            assertEquals(Verdict.FAIL, verdict(djRun(id to Verdict.WARN)).first)
+        }
+        // latency must be measured
+        assertEquals(Verdict.FAIL, verdict(djRun().let { it.copy(steps = it.steps - "latency") }).first)
+        // the listener's bad answers fail it even with every measurement green
+        assertEquals(Verdict.FAIL, verdict(djRun().copy(answers = djAnswers() + ("q_ghost" to Answer.YES))).first)
+        assertEquals(Verdict.FAIL, verdict(djRun().copy(answers = djAnswers() + ("q_spotify" to Answer.NO))).first)
+    }
+
+    @Test fun modeJStepsAreSplitIntoAutomaticAndPhysical() {
+        val steps = LabProtocol.steps(LabMode.J_DJ)
+        val auto = steps.filter { !it.physical }.map { it.id }
+        val phys = steps.filter { it.physical }.map { it.id }
+        assertEquals(listOf("prep", "dj_selftest", "dj_live"), auto)
+        assertTrue(phys.containsAll(listOf("latency", "route", "dj_background", "dj_screen_off", "interruption", "dj_soak", "guided")))
+        assertEquals(10, LabProtocol.djQuestions.size)
+    }
 }

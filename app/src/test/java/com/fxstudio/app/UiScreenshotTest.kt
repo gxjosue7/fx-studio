@@ -18,6 +18,7 @@ import com.fxstudio.app.ui.Tab
 import com.fxstudio.app.ui.UiActions
 import com.fxstudio.app.ui.theme.FxTheme
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -176,6 +177,28 @@ class UiScreenshotTest {
         compose.onNode(hasText("D")).performClick()
         compose.waitForIdle()
         shot("12-validacao-modo-d")
+    }
+
+    @Config(qualifiers = "w393dp-h2600dp-xxhdpi")
+    @Test fun labModeJ() {
+        val g = graph()
+        g.lab.newRun(com.fxstudio.app.validation.LabMode.J_DJ)
+        render(Tab.LAB, g)
+        compose.onNode(hasText("J")).performClick()
+        compose.waitForIdle()
+        // steps executed without a device engine: none may pass (no simulated success)
+        // off the main thread (as in the app); waitUntil keeps the Robolectric main looper turning for withContext(Main)
+        kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Default).launch {
+            g.lab.execute("prep"); g.lab.execute("dj_selftest"); g.lab.execute("dj_live")
+        }
+        compose.waitUntil(30_000) { g.lab.run.value?.steps?.containsKey("dj_live") == true }
+        val st = g.lab.run.value!!.steps
+        assertTrue(st["dj_selftest"]!!.verdict == com.fxstudio.app.validation.Verdict.SKIPPED)
+        assertTrue(st["dj_live"]!!.verdict == com.fxstudio.app.validation.Verdict.FAIL)
+        val report = g.lab.report(g.lab.run.value!!, g.catalog)
+        assertTrue(report.contains("Etapas automáticas") && report.contains("Etapas físicas") && report.contains("NÃO EXECUTADO"))
+        compose.waitForIdle()
+        shot("13-validacao-modo-j")
     }
 
     @Test fun labMatrix() {

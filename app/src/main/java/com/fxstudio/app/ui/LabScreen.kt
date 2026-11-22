@@ -67,7 +67,7 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
-private enum class LabTab(val label: String) { I("I"), D("D"), A("A"), B("B"), C("C"), MATRIX("Matriz"), ENGINE("Motor") }
+private enum class LabTab(val label: String) { I("I"), D("D"), J("J"), A("A"), B("B"), C("C"), MATRIX("Matriz"), ENGINE("Motor") }
 
 fun verdictColor(v: Verdict?): Color = when (v) {
     Verdict.PASS -> Fx.Green
@@ -95,6 +95,7 @@ fun LabScreen(graph: AppGraph, actions: UiActions) {
         when (tab) {
             LabTab.I -> ModeLab(graph, actions, LabMode.I_INDEPENDENT)
             LabTab.D -> ModeLab(graph, actions, LabMode.D_DRUMS)
+            LabTab.J -> ModeLab(graph, actions, LabMode.J_DJ)
             LabTab.A -> ModeLab(graph, actions, LabMode.A_PARALLEL)
             LabTab.B -> ModeLab(graph, actions, LabMode.B_REPLACE)
             LabTab.C -> ModeLab(graph, actions, LabMode.C_DIRECT)
@@ -126,7 +127,17 @@ private fun ModeLab(graph: AppGraph, actions: UiActions, mode: LabMode) {
                     Spacer(Modifier.height(4.dp))
                     Text(mode.summary, color = Fx.TextDim, style = MaterialTheme.typography.bodySmall)
                     Spacer(Modifier.height(8.dp))
-                    if (mode == LabMode.I_INDEPENDENT || mode == LabMode.D_DRUMS) {
+                    if (mode == LabMode.J_DJ) {
+                        val on = runtime.running && runtime.source == com.fxstudio.app.audio.SourceKind.DJ
+                        val djLoads by graph.dj.loads.collectAsState()
+                        val n = djLoads.count { it.trackId != null }
+                        StatusChip((if (on) "Motor do DJ ligado" else "Motor do DJ desligado (os testes ligam)") + " · decks carregados: $n/2",
+                            if (on && n == 2) Fx.Green else Fx.Amber)
+                        Spacer(Modifier.height(4.dp))
+                        Text("Testes automáticos rodam sozinhos no aparelho; os marcados como físicos pedem uma ação sua (rota, tela, ligação).",
+                            color = Fx.TextFaint, style = MaterialTheme.typography.bodySmall)
+                        Spacer(Modifier.height(8.dp))
+                    } else if (mode == LabMode.I_INDEPENDENT || mode == LabMode.D_DRUMS) {
                         val on = runtime.running && runtime.source == com.fxstudio.app.audio.SourceKind.PADS
                         StatusChip(if (on) "Mesa independente ativa" else "Mesa inativa — ative em Efeitos › Modo Independente",
                             if (on) Fx.Green else Fx.Amber)
@@ -149,6 +160,8 @@ private fun ModeLab(graph: AppGraph, actions: UiActions, mode: LabMode) {
                     Column {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(step.title, fontWeight = FontWeight.Bold, color = Fx.Text, modifier = Modifier.weight(1f))
+                            if (mode == LabMode.J_DJ) Text(if (step.physical) "FÍSICO" else "AUTOMÁTICO", fontSize = 9.sp, fontWeight = FontWeight.Bold,
+                                color = if (step.physical) Fx.Amber else Fx.Cyan, modifier = Modifier.padding(end = 6.dp))
                             if (res != null) StatusChip(res.verdict.label, verdictColor(res.verdict))
                         }
                         Text(step.instructions, color = Fx.TextDim, style = MaterialTheme.typography.bodySmall)
@@ -175,7 +188,16 @@ private fun ModeLab(graph: AppGraph, actions: UiActions, mode: LabMode) {
                             }
                         } else if (step.id == "guided") {
                             Spacer(Modifier.height(8.dp))
-                            if (mode == LabMode.D_DRUMS) LabProtocol.guidedEffects(mode).forEach { id ->
+                            if (mode == LabMode.J_DJ) LabProtocol.djGuided.forEach { (id, label) ->
+                                Column(Modifier.padding(vertical = 4.dp)) {
+                                    Text(label, color = Fx.Text, fontWeight = FontWeight.SemiBold)
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Heard.entries.forEach { h ->
+                                            GlowButton(h.label, current.heard[id] == h, if (h == Heard.HEARD) Fx.Green else Fx.Amber) { lab.heard(id, h) }
+                                        }
+                                    }
+                                }
+                            } else if (mode == LabMode.D_DRUMS) LabProtocol.guidedEffects(mode).forEach { id ->
                                 val padIdx = lab.drumGuidedPad(id)
                                 val available = id.startsWith("perf:") || padIdx >= 0
                                 Column(Modifier.padding(vertical = 4.dp)) {

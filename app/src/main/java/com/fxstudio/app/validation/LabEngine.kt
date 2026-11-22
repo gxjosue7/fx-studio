@@ -45,6 +45,7 @@ class LabEngine(
     private val playback: PlaybackMonitor,
     private val drums: com.fxstudio.app.state.DrumController? = null,
     private val uiVisible: () -> Boolean = { true },
+    private val djLab: DjLab? = null,
 ) {
     private val mic = MicRecorder(context)
     private val sr = 48000
@@ -64,7 +65,7 @@ class LabEngine(
         val r = _run.value ?: return
         _busy.value = stepId
         val result = try {
-            when (stepId) {
+            if (r.mode == LabMode.J_DJ) djStep(stepId) else when (stepId) {
                 "prep" -> prep(r.mode)
                 "control" -> captureSignal(r.mode, control = true)
                 "capture_signal" -> captureSignal(r.mode)
@@ -81,7 +82,7 @@ class LabEngine(
                     LabMode.A_PARALLEL -> echoAudibleParallel(r)
                     LabMode.B_REPLACE -> lowpassAudible("Low Pass do FX Studio na cópia", { on -> nativeLowpass(on) })
                     LabMode.C_DIRECT -> directLowpass("sessão do Spotify")
-                    LabMode.I_INDEPENDENT, LabMode.D_DRUMS -> StepResult(stepId, Verdict.SKIPPED, "Não se aplica")
+                    LabMode.I_INDEPENDENT, LabMode.D_DRUMS, LabMode.J_DJ -> StepResult(stepId, Verdict.SKIPPED, "Não se aplica")
                 }
                 "session" -> sessionStep()
                 "attach" -> attachStep()
@@ -93,6 +94,22 @@ class LabEngine(
         }.copy(stepId = stepId, atMs = System.currentTimeMillis())
         _run.update { it?.copy(steps = it.steps + (stepId to result)) }
         _busy.value = null
+    }
+
+    private suspend fun djStep(stepId: String): StepResult {
+        val lab = djLab ?: return StepResult(stepId, Verdict.SKIPPED, "DJ Mode indisponível")
+        return when (stepId) {
+            "prep" -> lab.prep()
+            "dj_selftest" -> lab.selfTest()
+            "dj_live" -> lab.live()
+            "latency" -> latency()
+            "route" -> lab.route()
+            "dj_background" -> lab.background(screenOff = false)
+            "dj_screen_off" -> lab.background(screenOff = true)
+            "interruption" -> lab.interruption()
+            "dj_soak" -> lab.soak()
+            else -> StepResult(stepId, Verdict.SKIPPED, "Etapa manual")
+        }
     }
 
     // ------------------------------------------------------------------ steps
@@ -786,14 +803,26 @@ class LabEngine(
         sb.appendLine("## Veredito: ${v.label}")
         sb.appendLine(why)
         sb.appendLine()
-        sb.appendLine("## Etapas")
-        for (step in LabProtocol.steps(r.mode)) {
-            val res = r.steps[step.id]
-            sb.appendLine("### ${step.title} — ${res?.verdict?.label ?: Verdict.SKIPPED.label}")
-            if (res != null) {
-                sb.appendLine(res.summary)
-                res.details.forEach { (k, x) -> sb.appendLine("- `$k`: $x") }
+        val all = LabProtocol.steps(r.mode)
+        val groups = if (r.mode == LabMode.J_DJ) listOf(
+            "## Etapas automáticas (executadas pelo app neste aparelho)" to all.filter { !it.physical },
+            "## Etapas físicas (dependem de você: rota, tela, ligação, escuta)" to all.filter { it.physical },
+        ) else listOf("## Etapas" to all)
+        for ((title, steps) in groups) {
+            sb.appendLine(title)
+            for (step in steps) {
+                val res = r.steps[step.id]
+                sb.appendLine("### ${step.title} — ${res?.verdict?.label ?: Verdict.SKIPPED.label}")
+                if (res != null) {
+                    sb.appendLine(res.summary)
+                    res.details.forEach { (k, x) -> sb.appendLine("- `$k`: $x") }
+                }
+                sb.appendLine()
             }
+        }
+        if (r.mode == LabMode.J_DJ) {
+            sb.appendLine("> Testes de desenvolvimento (computador, não neste aparelho): suíte nativa e testes JVM/Robolectric descritos em docs/TESTING.md. " +
+                "\"NÃO EXECUTADO\" significa que a etapa não foi rodada neste relatório.")
             sb.appendLine()
         }
         sb.appendLine("## Questionário (escuta na JBL)")

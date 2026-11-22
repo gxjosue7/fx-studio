@@ -174,7 +174,6 @@ class AppGraph(
     private val _drumPoll = MutableStateFlow(DrumPoll())
     /** Native drum engine snapshot (current step, pad levels, trigger counters). */
     val drumPoll: StateFlow<DrumPoll> = _drumPoll.asStateFlow()
-    val lab = LabEngine(app, controller, direct, routes, playback, drums) { uiVisible }
 
     // ---- DJ Mode ----
     private val djStore = DjStore(File(app.filesDir, "dj.json"), scope)
@@ -205,6 +204,10 @@ class AppGraph(
     /** Set by MainActivity: starts the DJ engine (service). */
     @Volatile var requestDjEngineHandler: (() -> Unit)? = null
     fun requestDjEngine() { requestDjEngineHandler?.invoke() }
+
+    val lab = LabEngine(app, controller, direct, routes, playback, drums, uiVisible = { uiVisible },
+        djLab = com.fxstudio.app.validation.DjLab(app, dj, djRecorder, drums, focusHeld = { djFocus.held }, uiVisible = { uiVisible },
+            status = { _status.value }, startEngine = { requestDjEngine() }, routeLabel = { routes.route.value.label }))
 
     private val _status = MutableStateFlow(EngineStatus())
     val status: StateFlow<EngineStatus> = _status.asStateFlow()

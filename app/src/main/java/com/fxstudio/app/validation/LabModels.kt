@@ -12,6 +12,10 @@ enum class LabMode(val code: String, val title: String, val summary: String) {
         "D", "Drums",
         "Drum Pads e Drum Machine do FX Studio tocando junto com a música (Spotify), pela mesma saída, sem captura.",
     ),
+    J_DJ(
+        "J", "DJ Mode",
+        "Dois decks com músicas do celular, mixer, efeitos, sampler e gravação. Ao entrar, o Spotify pausa (foco de áudio).",
+    ),
     A_PARALLEL(
         "A", "Captura paralela",
         "O Spotify continua tocando o original; o FX Studio captura uma cópia e toca SOMENTE o que o efeito acrescenta (ecos, reverb).",
@@ -63,6 +67,8 @@ data class LabStep(
     val automatic: Boolean,
     val needsMic: Boolean = false,
     val needsCapture: Boolean = false,
+    /** Depends on the user doing something with the phone (route, screen, calls) vs fully automatic. */
+    val physical: Boolean = false,
 )
 
 data class LabQuestion(val id: String, val text: String, val goodAnswer: Answer)
@@ -98,9 +104,32 @@ object LabProtocol {
         LabQuestion("q_persist", "9. Depois de fechar e reabrir o app, kit, pads, padrão e BPM estavam como você deixou?", Answer.YES),
     )
 
+    val djQuestions = listOf(
+        LabQuestion("q_spotify", "1. Ao entrar no DJ Mode, o Spotify pausou (sem misturar com os decks)?", Answer.YES),
+        LabQuestion("q_two_decks", "2. Os dois decks tocaram juntos sem cortes, estalos ou falhas?", Answer.YES),
+        LabQuestion("q_sync", "3. Com SYNC ligado, as batidas das duas músicas ficaram alinhadas?", Answer.YES),
+        LabQuestion("q_jog", "4. Scratch e pitch bend no jog responderam bem, sem atraso incômodo?", Answer.YES),
+        LabQuestion("q_fx", "5. Os efeitos (nos decks e no master) soaram como esperado e ligaram/desligaram sem estalos?", Answer.YES),
+        LabQuestion("q_sampler", "6. Os pads do sampler tocaram no tempo das músicas (com quantize)?", Answer.YES),
+        LabQuestion("q_rec", "7. A gravação reproduzida soou igual ao que você ouviu?", Answer.YES),
+        LabQuestion("q_artifacts", "8. Houve estalos, cortes, travamentos ou falhas em algum momento?", Answer.NO),
+        LabQuestion("q_ghost", "9. Alguma música ou som começou a tocar sozinho, sem você tocar?", Answer.NO),
+        LabQuestion("q_heat", "10. Depois de 15 min de uso o celular esquentou de forma preocupante ou ficou lento?", Answer.NO),
+    )
+
+    /** What the user checks by ear in the DJ screen (guided step of mode J). */
+    val djGuided = listOf(
+        "dj:deck_a" to "Deck A tocando", "dj:deck_b" to "Deck B tocando", "dj:xfader" to "Crossfader passando de A para B",
+        "dj:eq" to "EQ LOW todo à esquerda corta o grave", "dj:filter" to "FILTER (passa-baixas / passa-altas)",
+        "dj:sync" to "SYNC: batidas alinhadas", "dj:fx_deck" to "Efeito num deck (FX pad)", "dj:fx_master" to "Efeito no master",
+        "dj:roll" to "ROLL (segurar e soltar)", "dj:scratch" to "Scratch no jog", "dj:sampler" to "Pad do sampler",
+        "dj:rec" to "Gravação tocada de volta",
+    )
+
     fun questionsFor(mode: LabMode): List<LabQuestion> = when (mode) {
         LabMode.I_INDEPENDENT -> independentQuestions
         LabMode.D_DRUMS -> drumQuestions
+        LabMode.J_DJ -> djQuestions
         else -> questions
     }
 
@@ -108,6 +137,7 @@ object LabProtocol {
     fun guidedEffects(mode: LabMode): List<String> = when (mode) {
         LabMode.I_INDEPENDENT -> listOf("src:explosion", "src:airhorn", "echo", "hall_reverb", "scratch", "glitch")
         LabMode.D_DRUMS -> listOf("drum:kick", "drum:snare", "drum:hh", "drum:oh", "drum:clap", "drum:crash", "drum:tom1", "perf:fill")
+        LabMode.J_DJ -> djGuided.map { it.first }
         LabMode.A_PARALLEL -> listOf("echo", "hall_reverb", "ping_pong", "tape_delay", "shimmer_reverb")
         LabMode.B_REPLACE -> listOf("flanger", "phaser", "low_pass", "distortion", "pitch_shifter", "tape_stop")
         LabMode.C_DIRECT -> listOf("d_lowpass", "d_highpass", "d_reverb", "d_tremolo", "d_autopan", "d_autofilter")
@@ -159,6 +189,41 @@ object LabProtocol {
                 "1ª execução: registra a assinatura do kit, pads, padrão e BPM. Depois feche o FX Studio (remova dos recentes), " +
                     "reabra e execute de novo: os dois registros precisam ser iguais.", automatic = true),
             LabStep("guided", "Escuta guiada", "Toque cada pad com o Spotify tocando e marque o que ouviu na JBL.", automatic = false),
+        )
+        LabMode.J_DJ -> listOf(
+            LabStep("prep", "Preparação",
+                "Na aba DJ, carregue uma música em cada deck (de preferência com batida marcada) e volte para cá. " +
+                    "Conecte a JBL (alto-falante, para o microfone ouvir) e deixe o celular a ~30 cm dela. " +
+                    "O motor do DJ é ligado pelo próprio teste; os decks voltam pausados no fim de cada etapa.", automatic = true),
+            LabStep("dj_selftest", "Autoteste do motor no aparelho",
+                "Roda no processador do celular, fora do áudio ao vivo: análise de BPM, precisão de posição, SYNC, EQ, crossfader, " +
+                    "os ${com.fxstudio.app.state.DjFx.CURATED.size} efeitos do DJ em deck e master, quantize do sampler, gravação e folga de CPU.",
+                automatic = true),
+            LabStep("dj_live", "Sessão ao vivo de 30 s",
+                "Toca os DOIS decks ao mesmo tempo (com SYNC se houver BPM), efeitos em cada deck e no master, pads do sampler e grava a saída. " +
+                    "Mede posição, sincronia, CPU, falhas de buffer, memória e a gravação. Abaixe o volume se preferir: o teste usa o seu som.",
+                automatic = true),
+            LabStep("latency", "Latência app → JBL (microfone)",
+                "Emite 5 cliques pela saída do DJ e mede quando chegam ao microfone (inclui o Bluetooth). Base para avaliar CUE e scratch pela JBL.",
+                automatic = true, needsMic = true, physical = true),
+            LabStep("route", "Troca de rota com os decks tocando",
+                "Durante 40 s os decks tocam. Desligue o Bluetooth da JBL (os decks devem PAUSAR, sem ir para o alto-falante), religue e dê PLAY " +
+                    "na aba DJ se quiser continuar. Mede se o motor acompanhou a rota e se a pausa de segurança aconteceu.",
+                automatic = true, physical = true),
+            LabStep("dj_background", "Segundo plano",
+                "Ao executar, os decks começam a tocar. Em até 5 s abra OUTRO app (botão Início) e fique nele ~20 s; depois volte. " +
+                    "Mede se a reprodução continuou sem a tela do FX Studio.", automatic = true, physical = true),
+            LabStep("dj_screen_off", "Tela apagada",
+                "Ao executar, os decks tocam. Em até 5 s APAGUE a tela (botão liga/desliga), espere ~20 s e desbloqueie. " +
+                    "Mede se a reprodução continuou com a tela desligada.", automatic = true, physical = true),
+            LabStep("interruption", "Interrupções (foco de áudio)",
+                "Durante 40 s os decks tocam. Receba uma ligação (ou peça uma) e desligue; ou dê play num vídeo em outro app. " +
+                    "Ligação: os decks pausam e voltam sozinhos. Outro player: pausam e NÃO voltam sozinhos.", automatic = true, physical = true),
+            LabStep("dj_soak", "Sessão longa (10 min)",
+                "Os dois decks tocam em loop com efeitos e sampler por 10 minutos. Deixe o celular parado (pode apagar a tela). " +
+                    "Mede CPU, falhas de buffer e crescimento de memória ao longo do tempo (aquecimento: observe você).",
+                automatic = true, physical = true),
+            LabStep("guided", "Escuta guiada (na aba DJ)", "Faça cada ação na aba DJ e marque o que ouviu na JBL.", automatic = false, physical = true),
         )
         LabMode.A_PARALLEL -> listOf(
             LabStep("prep", "Preparação",

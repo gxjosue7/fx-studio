@@ -343,11 +343,23 @@ class DjController(
         }
     }
 
+    /** Focus changes and what was done (Validation Lab, mode J), most recent last. */
+    val focusLog: MutableList<Pair<Long, String>> = java.util.Collections.synchronizedList(ArrayList())
+    private fun logFocus(text: String) { focusLog += clock() to text; while (focusLog.size > 50) focusLog.removeAt(0) }
+
     /** Audio focus changes (see [DjFocusPolicy]). */
     fun onFocusChange(change: Int) {
+        logFocus(when (change) {
+            DjFocusPolicy.LOSS_TRANSIENT -> "perda temporária (ligação/aviso)"
+            DjFocusPolicy.LOSS -> "perda definitiva (outro player)"
+            DjFocusPolicy.LOSS_TRANSIENT_CAN_DUCK -> "duck (aviso curto)"
+            DjFocusPolicy.GAIN -> "foco de volta"
+            else -> "mudança $change"
+        })
         for (a in DjFocusPolicy.onChange(change, _ducked.value)) when (a) {
             is DjFocusPolicy.Action.Pause -> {
                 val playing = (0 until DECKS).filter { fresh(it).playing || deferredPlay[it] != 0L }.toSet()
+                if (playing.isNotEmpty()) logFocus("pausou decks ${playing.joinToString { if (it == 0) "A" else "B" }}")
                 resumeAfterFocus = if (a.remember) playing else emptySet()
                 if (playing.isNotEmpty()) {
                     pauseAll()
@@ -358,6 +370,7 @@ class DjController(
                 val r = resumeAfterFocus
                 resumeAfterFocus = emptySet()
                 if (engineRunning()) for (d in r) if (loaded(d)) bridge.command(d, DjCmd.PLAY)
+                if (r.isNotEmpty()) logFocus("retomou decks ${r.joinToString { if (it == 0) "A" else "B" }}")
             }
             is DjFocusPolicy.Action.Duck -> { _ducked.value = a.on; pushMaster() }
             DjFocusPolicy.Action.None -> {}
@@ -449,6 +462,13 @@ class DjController(
                 analysisVersion = ANALYSIS_VERSION,
             )
         }
+    }
+
+    /** Puts back a saved mixer/FX/sampler state (after a Validation Lab session). Never plays anything. */
+    fun restoreSession(s: DjState) {
+        edit { it.copy(decks = s.decks, crossfader = s.crossfader, crossfaderCurve = s.crossfaderCurve, masterDb = s.masterDb,
+            quantize = s.quantize, syncMaster = s.syncMaster, fx = s.fx, sampler = s.sampler) }
+        pushAll()
     }
 
     // ================================================================ sync / quantize

@@ -32,6 +32,8 @@ object Compatibility {
             Compat.YES to "Processa as fontes sonoras do próprio FX Studio (pad); toca por cima de qualquer áudio, sem captura."
         LabMode.D_DRUMS ->
             Compat.YES to "Pode entrar na cadeia de efeitos dos Drum Pads (por pad, por grupo ou no master dos Drums)."
+        LabMode.J_DJ ->
+            Compat.YES to "Pode ser usado nos slots de efeito do DJ Mode (deck A, deck B e master), com BPM quando aplicável."
         LabMode.A_PARALLEL ->
             if (def.parallelSafe) Compat.YES to "Aditivo: o efeito soma-se ao original que continua tocando (com o atraso medido no teste)."
             else Compat.NO to "Transforma o sinal: o original continua tocando sem o efeito, então o resultado seria duplicação."

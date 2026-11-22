@@ -48,6 +48,26 @@ object VerdictRules {
                 "sem disparos involuntários (latência medida: ${r.steps["latency"]?.details?.get("mediana_ms") ?: "?"} ms).")
             else Verdict.FAIL to "NÃO FUNCIONAL: ${reasons.joinToString("; ")}."
         }
+        if (r.mode == LabMode.J_DJ) {
+            need(a["q_spotify"] == Answer.YES, "o Spotify não pausou ao entrar no DJ Mode")
+            need(a["q_two_decks"] == Answer.YES, "os dois decks não tocaram juntos sem falhas")
+            need(a["q_sync"] == Answer.YES, "o SYNC não alinhou as batidas")
+            need(a["q_jog"] == Answer.YES, "o jog não respondeu bem")
+            need(a["q_fx"] == Answer.YES, "os efeitos não soaram como esperado")
+            need(a["q_sampler"] == Answer.YES, "os pads do sampler não tocaram no tempo")
+            need(a["q_rec"] == Answer.YES, "a gravação não ficou igual ao ouvido")
+            need(a["q_artifacts"] == Answer.NO, "houve estalos, cortes ou travamentos")
+            need(a["q_ghost"] == Answer.NO, "algo tocou sozinho")
+            need(a["q_heat"] == Answer.NO, "aquecimento ou lentidão após uso prolongado")
+            val lat = step("latency")
+            need(lat == Verdict.INFO || lat == Verdict.PASS, "a latência não foi medida")
+            for ((id, why) in listOf("dj_selftest" to "o autoteste do motor", "dj_live" to "a sessão ao vivo de 30 s", "route" to "a troca de rota",
+                    "dj_background" to "o segundo plano", "dj_screen_off" to "a tela apagada", "interruption" to "as interrupções",
+                    "dj_soak" to "a sessão longa")) need(step(id) == Verdict.PASS, "$why não passou (ou não foi executado)")
+            return if (reasons.isEmpty()) Verdict.PASS to ("FUNCIONAL neste aparelho: dois decks, efeitos, sampler e gravação estáveis, " +
+                "em segundo plano e com a tela apagada (latência medida: ${r.steps["latency"]?.details?.get("mediana_ms") ?: "?"} ms).")
+            else Verdict.FAIL to "NÃO VALIDADO: ${reasons.joinToString("; ")}."
+        }
         need(a["q_continuous"] == Answer.YES, "a música do Spotify foi interrompida")
         need(a["q_audible"] == Answer.YES, "os efeitos não foram claramente audíveis na JBL")
         need(a["q_realtime"] == Answer.YES, "ligar/desligar não respondeu em tempo real")
@@ -68,7 +88,7 @@ object VerdictRules {
                     "Latência extra: ${r.steps["latency"]?.details?.get("mediana_ms") ?: "?"} ms."
                 else Verdict.FAIL to "NÃO FUNCIONAL: ${reasons.joinToString("; ")}."
             }
-            LabMode.I_INDEPENDENT, LabMode.D_DRUMS -> Verdict.INFO to "-"
+            LabMode.I_INDEPENDENT, LabMode.D_DRUMS, LabMode.J_DJ -> Verdict.INFO to "-"
             LabMode.C_DIRECT -> {
                 val viaSession = step("session") == Verdict.PASS && step("attach") == Verdict.PASS && step("effect_audible") == Verdict.PASS
                 val viaGlobal = step("global0") == Verdict.PASS
