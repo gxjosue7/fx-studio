@@ -32,17 +32,25 @@ Testes **reproduzíveis**, feitos dentro do app (aba **Validação**). Cada modo
 
 O Modo D só é aprovado com **todas** as medições aprovadas e todas as respostas boas. Spotify + Bluetooth só pode ser considerado validado depois deste teste no aparelho.
 
-## DJ Mode (roteiro manual; o modo "J" do Lab vem em uma próxima etapa)
+## Modo J — DJ Mode (sem computador, tudo pelo app)
 
-1. Spotify tocando na JBL. Abra a aba **DJ**: a tela deve girar para paisagem e o **Spotify deve pausar**. Anote se pausou.
-2. Biblioteca: **+ PASTA** com algumas músicas (MP3/M4A/FLAC). Carregue uma no **A** e outra no **B**. Anote o tempo até o waveform completo de uma faixa de ~4 min.
-3. Toque A e B **ao mesmo tempo** por 5 min: falhas, estalos ou cortes? Mexa em EQ (corte total do LOW), filtro, faders e crossfader durante a reprodução: algum clique?
-4. Jog: scratch com o deck tocando e parado; pitch bend na borda. Tempo fader ±8 %: o andamento muda sem estalos?
-5. CUE, hot cues (gravar, saltar, apagar com SHIFT), loops 1/4…32 batidas, beat jump. Feche e reabra o app: hot cues e cue continuam lá?
-6. **Segundo plano**: com A tocando, bloqueie a tela por 2 min e depois abra outro app por 1 min. A música deve continuar sem cortes.
-7. **Interrupções**: receba uma ligação (deve pausar e retomar depois); abra o Spotify e dê play (os decks devem pausar e não voltar sozinhos); desligue a JBL (os decks devem pausar, sem ir para o alto-falante).
-8. **SAIR**: decks pausados, notificação do motor some, orientação e aba anteriores de volta.
-9. Anote: latência percebida no CUE/PLAY pela JBL, aquecimento/bateria após 15 min, e qualquer travamento.
+**Antes:** na aba **DJ**, adicione algumas músicas (BIBLIOTECA › + PASTA) e carregue **uma em cada deck** (de preferência com batida marcada; espere o BPM aparecer). Conecte a JBL. Volte e abra **Validação › J › INICIAR NOVO TESTE**. O motor do DJ é ligado pelo próprio teste e os decks voltam pausados no fim de cada etapa.
+
+Automáticas (o app faz sozinho; deixe o celular parado):
+1. **Preparação** — confere decks carregados, BPM, foco de áudio e saída.
+2. **Autoteste do motor no aparelho** — ~5 s: análise de BPM, posição, SYNC, EQ, crossfader, os 22 efeitos do DJ em deck e master, quantize do sampler, gravação e folga de CPU **no processador do seu Redmi**.
+3. **Sessão ao vivo de 30 s** — os dois decks tocam juntos (SYNC se houver BPM), com efeitos nos decks e no master, pads do sampler e gravação. Mede CPU, falhas de buffer, memória, sincronia e o arquivo gravado. (Usa o seu som: baixe o volume se quiser.)
+
+Físicas (pedem uma ação sua):
+4. **Latência** — microfone perto da JBL; mede o atraso real até a caixa (base para avaliar CUE e scratch pelo Bluetooth).
+5. **Troca de rota** — durante os 40 s, desligue o Bluetooth da JBL (os decks devem **pausar**, sem ir para o alto-falante) e religue.
+6. **Segundo plano** — ao executar, abra outro app em até 5 s e fique nele ~20 s.
+7. **Tela apagada** — ao executar, apague a tela em até 5 s, espere ~20 s e desbloqueie.
+8. **Interrupções** — durante os 40 s, receba uma ligação (deve pausar e voltar sozinho) ou dê play num vídeo em outro app (deve pausar e **não** voltar).
+9. **Sessão longa (10 min)** — deixe tocando; mede CPU, falhas e memória ao longo do tempo. Avalie você o aquecimento.
+10. **Escuta guiada** — na aba DJ faça cada ação da lista (deck A/B, crossfader, EQ, filtro, SYNC, efeito no deck e no master, ROLL, scratch, sampler, ouvir a gravação) e marque o que ouviu.
+
+Questionário (10 perguntas) → **SALVAR / COMPARTILHAR** o relatório (.md e .json). O modo J só é aprovado com **todas** as etapas aprovadas, latência medida e respostas boas; o relatório separa o que foi automático do que dependeu de você e marca como **NÃO EXECUTADO** o que não rodou.
 
 ## Modo A — Captura paralela
 
@@ -80,6 +88,9 @@ O Modo D só é aprovado com **todas** as medições aprovadas e todas as respos
 | Efeito audível (B/C) | Razão agudos/graves com Low Pass 400 Hz ligado × desligado | queda ≥ 8 dB |
 
 ## Registro de resultados (preencher)
+
+Os resultados do modo J vêm no relatório exportado pelo app (Validação › J › compartilhar). Cole aqui ou envie o arquivo.
+
 
 | Data | Spotify (versão) | HyperOS (build) | Modo | Veredito do app | Latência (ms) | Defasagem da cópia (ms) | Observações |
 |---|---|---|---|---|---|---|---|

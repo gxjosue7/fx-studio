@@ -1,73 +1,198 @@
 # DJ Mode
 
-Duas decks independentes com mixer de DJ, tocando faixas do próprio celular. Aba **DJ** (ícone de disco): a tela gira para **paisagem**, esconde as barras do sistema e mantém a tela ligada. **SAIR** (ou voltar) restaura a orientação anterior e a aba de onde você veio.
+Duas decks independentes com músicas do celular, BPM automático com grade de batidas, SYNC de andamento e fase, QUANTIZE, efeitos por deck e no master, sampler integrado aos Drums e gravação da mixagem. Aba **DJ** (ícone de disco): a tela gira para **paisagem**, esconde as barras do sistema e não apaga. **SAIR** (ou voltar) pausa os decks, desliga o motor do DJ, finaliza uma gravação em andamento e restaura a orientação e a aba anteriores.
 
 ![DJ Mode](screenshots/30-dj-mode.png)
 
-Layout por convenção de controladora de DJ de dois canais (referência: DDJ-1000): jog no centro de cada deck com display (BPM, pitch, tempo decorrido/restante); IN/OUT/loop e beat jump no alto à esquerda; CUE e PLAY embaixo à esquerda; 8 pads de performance abaixo do jog; tempo fader na borda direita; mixer central com TRIM/HI/MID/LOW/FILTER, VU, faders de canal, assign A/THRU/B e crossfader.
+Organização funcional de uma controladora de dois canais (referência: Pioneer DDJ-1000), com a identidade visual do FX Studio:
+- **Deck:** jog no centro com display (BPM, pitch, tempo decorrido/restante); IN/OUT/loop e beat jump no alto; SHIFT, CUE e PLAY embaixo à esquerda; 8 pads de performance com 6 modos; SYNC, MASTER e tempo fader à direita.
+- **Mixer:** TRIM/HI/MID/LOW/FILTER, VU, faders, MASTER, nível do SAMPLER, curva e assign A/THRU/B, crossfader.
+- **Topo:** SAIR, faixas e BPM, estado do motor, **Q** (quantize), **● REC**, **FX · SAMPLER** e **BIBLIOTECA**.
 
 ## Spotify, foco de áudio e segundo plano
 
 - Ao entrar, o FX Studio pede o **foco de áudio**: o Spotify (e qualquer player) **pausa**. O DJ Mode não mistura com outros apps.
-- **Ligação / aviso de navegação** (perda temporária): os decks que estavam tocando pausam e **retomam** quando o foco volta.
-- **Outro player começou a tocar** (perda definitiva): os decks pausam e **não** retomam sozinhos. Ao apertar PLAY o foco é pedido de novo.
-- **Notificação que pede "duck"**: o master desce 12 dB e volta depois (indicador DUCK).
+- **Ligação / aviso de navegação** (perda temporária): os decks que tocavam pausam e **voltam** quando o foco retorna.
+- **Outro player começou a tocar** (perda definitiva): os decks pausam e **não** voltam sozinhos. O PLAY pede o foco de novo.
+- **Aviso curto que pede "duck"**: o master desce 12 dB e volta (indicador DUCK).
 - **Fone ou Bluetooth desconectado**: os decks pausam (nunca vão parar no alto-falante tocando).
-- **Segundo plano**: com a tela apagada ou outro app aberto, a música continua (serviço em primeiro plano `mediaPlayback`, notificação "DJ Mode · A ▶ Faixa · B ⏸"). **Parar** na notificação desliga o motor e pausa os decks; **All Off** pausa os decks.
-- Ao sair do DJ Mode, os decks pausam, o motor do DJ desliga e o foco é devolvido (o Spotify pode voltar a tocar).
+- **Segundo plano / tela apagada**: a música continua (serviço em primeiro plano `mediaPlayback`; notificação "DJ Mode · A ▶ Faixa · B ⏸ · ● REC 03:12"). **Parar** na notificação desliga o motor, pausa os decks e finaliza a gravação; **All Off** pausa os decks.
+- **Nada toca sozinho**: ao reabrir o app ou voltar ao DJ Mode, os decks voltam carregados e pausados, e os efeitos voltam desligados.
 
-## Biblioteca
+## Biblioteca e carregamento
 
 ![Biblioteca](screenshots/31-dj-biblioteca.png)
 
-- **+ ARQUIVOS** (vários de uma vez) e **+ PASTA** (lida recursivamente, até 5000 faixas) usam **somente o seletor do Android**: nenhuma permissão de armazenamento ou de mídia é pedida. O acesso fica guardado (permissão persistente do documento).
-- Formatos: o que o celular decodifica (MP3, M4A/AAC, FLAC, WAV, OGG, Opus…). Título, artista, álbum e duração vêm dos metadados (ou do nome do arquivo).
-- Busca por título/artista/álbum (sem acento), ordenação (Recentes, Título, Artista, BPM, Duração, Mais tocadas), **Histórico**, **Pastas** (atualizar/remover), remover faixa, BPM ×2/÷2.
-- **A / B** carrega a faixa no deck. Um deck **tocando** nunca é substituído sem confirmação.
+- **+ ARQUIVOS** e **+ PASTA** (recursiva, até 5000 faixas) usam **somente o seletor do Android**: nenhuma permissão de armazenamento ou de mídia. O acesso fica guardado (permissão persistente do documento).
+- Formatos: os que o celular decodifica (MP3, M4A/AAC, FLAC, WAV, OGG, Opus…). Metadados (título, artista, álbum, duração) ou o nome do arquivo.
+- Busca sem acento, ordenação (Recentes, Título, Artista, BPM, Duração, Mais tocadas), **Histórico**, **Pastas**, remover, BPM ×2/÷2.
+- **Carregamento:** a faixa é decodificada **uma vez** para um cache PCM 16-bit estéreo mapeado em memória (≈ 10 MB/min a 44,1 kHz), com busca/hot cues/loops exatos na amostra. O deck **toca enquanto decodifica** ("buffering" se a agulha alcançar o fim decodificado). Na 2ª vez abre na hora. Cache de até 2 GB (as menos usadas saem; as carregadas nunca).
+- Um deck **tocando** nunca é substituído sem confirmação.
 
-## Carregamento
+## BPM automático e grade de batidas
 
-A faixa é decodificada **uma vez** para um cache de PCM 16-bit estéreo (≈ 10 MB por minuto a 44,1 kHz) mapeado em memória: busca, hot cues e loops são exatos na amostra e faixas longas não ocupam a RAM. O deck **pode tocar enquanto decodifica** (se a agulha alcançar o fim do trecho decodificado, o deck fica em "buffering"). Na segunda vez a faixa abre instantaneamente. Cache em `cache/dj`, até 2 GB (as menos usadas saem primeiro; as faixas carregadas nunca).
+Na primeira vez que uma faixa é carregada, o app analisa o áudio decodificado (em segundo plano, ~0,3 s por 5 min no computador de testes) e guarda o resultado na biblioteca. Nas próximas vezes a análise não roda de novo.
+
+- **Como funciona:**
+  - envelope de ataques em 3 bandas;
+  - candidatos de andamento por autocorrelação, com preferência pela faixa usual de DJ (75–185 BPM);
+  - escolha pelo candidato mais coerente na faixa inteira;
+  - decisão de oitava pela posição de bumbo/caixa. Por exemplo: drum & bass é 174, não 87, e hip-hop é 90, não 180;
+  - fase pelos picos de ataque;
+  - primeiro tempo do compasso (downbeat) pelo bumbo e pelo contratempo.
+- **Precisão medida em testes** (10 estilos sintéticos: house, techno, rock, balada, hip-hop com swing, drum & bass, funk 130 e 150):
+  - BPM a ±0,002;
+  - grade a ≤ 2,8 ms da batida real ao longo da faixa inteira;
+  - downbeat correto (no house, o downbeat pode cair meio compasso deslocado; a correção é 1 toque).
+- **Confiança:** abaixo de 12% o app **não mostra BPM** (ruído, ambiente, faixas sem batida). Entre 12% e 60% o BPM aparece com **≈**.
+- **Andamento variável** (bateria ao vivo, discos antigos): o BPM local é medido a cada ~20 s. Uma variação acima de 1,5% marca a faixa com **~**: a grade vira uma média, e o SYNC alinha só por trechos.
+- **Correção manual** (painel **BPM · GRADE**, ou toque no BPM do deck):
+  - TAP, ×2, ÷2, ±0,1, ±0,01;
+  - **1 AQUI** (a agulha num tempo 1 vira início de compasso);
+  - deslocar a grade ±10 ms ou ±1 tempo;
+  - **ANALISAR DE NOVO** e APAGAR BPM.
+
+  BPM manual e grade ajustada à mão ficam salvos por faixa e nunca são sobrescritos por uma análise.
+- A grade aparece nas waveforms: linhas finas nos tempos e fortes nos compassos, mais um contador de tempo do compasso.
+
+## SYNC e QUANTIZE
+
+- **SYNC** (por deck): o deck passa a seguir o **master**, que é o outro deck ou o escolhido em **MASTER**.
+  - Iguala o andamento, usando ×½, ×1 ou ×2, o que exigir menor mudança: 70 segue 140 sem mudar a velocidade.
+  - **Trava a fase das batidas.** Quando liga, depois de um PLAY ou de um salto, faz um ajuste instantâneo com crossfade de 3 ms. Depois corrige o desvio com até ±4% de velocidade, imperceptível.
+  - Enquanto segue o master, o tempo fader do deck fica travado (verde) e mostra o pitch aplicado. **Ao desligar, o deck mantém o andamento** (o fader assume esse valor, sem pulo).
+  - Medido nos testes: o deck seguidor fica a menos de 4 ms das batidas do master por 30 s, verificado no próprio áudio.
+  - Exige BPM nas duas faixas.
+- **QUANTIZE** (botão **Q**, ligado por padrão):
+  - hot cues, CUE parado e loop in caem no tempo mais próximo;
+  - loop out arredonda para tempos inteiros (ou ¼, ½);
+  - auto loops e rolls começam no tempo ou na divisão;
+  - **salto para hot cue tocando mantém a fase**: aterrissa na mesma fração de tempo, então o tempo 1 do cue cai no próximo tempo;
+  - os pads do sampler esperam a divisão escolhida.
 
 ## Deck
 
 | Controle | Comportamento |
 |---|---|
-| **PLAY** | play/pausa no toque (sem atraso de "tap"), com rampa de 4 ms (sem clique). |
-| **CUE** | parado: marca o cue aqui e toca enquanto segurar; ao soltar volta ao cue. Tocando: volta ao cue e pausa. |
-| **HOT CUE** (pads A–H) | pad vazio: grava o ponto exato em que está tocando. Pad gravado: salta e toca. **SHIFT + pad** apaga. |
-| **LOOP** (pads) | 1/4, 1/2, 1, 2, 4, 8, 16, 32 batidas; tocar o loop ativo sai dele. **IN / OUT / 4 BEAT / EXIT** à esquerda. |
-| **JUMP** (pads) | −16, −8, −4, −1, +1, +4, +8, +16 batidas. **BEAT JUMP ◀ ▶**: ±4 (com SHIFT, ±1). |
-| **Jog — prato** | tocar = scratch: a música segue o dedo (1 volta = 1,8 s, como um disco de 33⅓). Parado, é busca precisa. |
-| **Jog — borda** | tocando: pitch bend temporário (acelera/freia para acertar a batida). Parado: avanço curto audível. |
-| **Tempo fader** | ±8 % (padrão), ±16 % ou ±50 % (botão abaixo). **Para baixo = mais rápido** (convenção Pioneer). Duplo toque zera. Pitch convencional (o tom acompanha a velocidade; sem key lock). |
-| **TAP** | toque no ritmo (4+ toques): grava o BPM da faixa já descontando o pitch. |
-| **Waveform** (topo) | rolagem com a agulha no centro, cue (▲ laranja), hot cues e loop; duplo toque troca o zoom (4/8/16 s). |
-| **Visão geral** (no deck) | faixa inteira; toque busca com o deck parado; **tocando exige toque longo** (sem saltos acidentais). |
+| **PLAY / CUE** | no toque (sem atraso de "tap"); CUE estilo CDJ (parado: marca e toca enquanto segura; tocando: volta e pausa). |
+| **Pads — HOT** | A–H: vazio grava (na grade com Q), gravado salta e toca; **SHIFT + pad** apaga. |
+| **Pads — LOOP** | 1/4 a 32 tempos; tocar o loop ativo sai dele. IN / OUT / 4 BEAT / EXIT à esquerda. |
+| **Pads — ROLL** | 1/16 a 4 tempos **enquanto segura**: o trecho repete e a música segue por baixo (slip); ao soltar volta onde estaria. Pad 8 = **REV**: toca ao contrário enquanto segura e volta onde estaria (censor). |
+| **Pads — JUMP** | −16 a +16 tempos (fase preservada). BEAT JUMP ◀ ▶: ±4 (SHIFT: ±1). |
+| **Pads — FX** | ECHO, REVERB, FLANGER, PHASER, SWEEP, REPEAT, CRUSH, BRAKE (liga/desliga no deck; usa os 2 slots). |
+| **Pads — SMPL** | sampler: pads 1–8 do kit (SHIFT: 9–16). |
+| **Jog** | prato = scratch (1 volta = 1,8 s, disco de 33⅓); borda = pitch bend tocando, avanço curto parado. Scratch rápido com leitura anti-aliasing (−16,7 dB de aliasing a 3×). |
+| **Tempo fader** | ±8 / 16 / 50 %; para baixo = mais rápido; duplo toque zera. Pitch convencional (sem key lock). |
+| **Waveform / visão geral** | zoom 4/8/16 s (duplo toque); visão geral: toque busca com o deck parado, **toque longo** tocando. |
 
-Loops e saltos em batidas usam o BPM da faixa; sem BPM conhecido usam 120 BPM. A detecção automática de BPM/beatgrid vem na próxima etapa.
+## Efeitos
 
-## Mixer
+![Efeitos](screenshots/32-dj-efeitos.png)
 
-- **TRIM** −24…+12 dB · **EQ isolador** de 3 bandas (cruzamentos 250 Hz e 2,5 kHz, Linkwitz-Riley 4ª ordem): à esquerda **corta totalmente** a banda, centro plano, à direita +6 dB · **FILTER** (esquerda passa-baixas, direita passa-altas). Duplo toque centraliza qualquer knob.
-- **Fader de canal** com arraste relativo (tocar nunca faz o volume pular), **VU** por canal e master.
-- **Crossfader** com curvas **SUAVE** (potência constante), **LINEAR** e **CORTE** (scratch), assign **A / THRU / B** por canal; duplo toque centraliza.
-- **MASTER** −24…+6 dB, seguido do limitador do app.
+Painel **FX · SAMPLER › EFEITOS**: colunas **DECK A · MASTER · DECK B**, 2 slots em cada.
+- **Catálogo:** os mesmos 74 efeitos do app (60 do rack + 14 dos Drums), as mesmas instâncias DSP, sem cópias. Os 22 de DJ aparecem primeiro: Echo e Delay com BPM, Ping Pong, Dub Delay, Hall/Plate Reverb, Flanger, Phaser, Filter Sweep e Auto Filter, Beat Repeat, Stutter, Glitch, Bitcrusher, Distortion, Lo-Fi, Tape Stop, Reverse Delay, Reverse Reverb, Freeze, Tremolo, Vinyl.
+- **Controles:** ON, LEVEL (wet) e todos os parâmetros do efeito (até 8, com valor).
+- **BPM SYNC:** os efeitos com tempo próprio (Echo BPM, Beat Repeat, Filter Sweep) leem o andamento do deck, e os do master leem o do master do SYNC. Para os de tempo em ms ou LFO em Hz, o seletor **BEAT** (1/8 a 8 tempos ou LIVRE) recalcula o parâmetro quando o andamento muda.
+- **Roll e Reverse** são funções do deck (pads ROLL/REV), com slip e quantize.
+- Trocar parâmetro só escreve valores atômicos. Trocar efeito cria a instância fora da thread de áudio e a entrega por ponteiro atômico.
+
+## Sampler (Drums integrados)
+
+![Sampler](screenshots/33-dj-sampler.png)
+
+O mesmo motor dos Drums toca dentro do DJ (nenhum motor duplicado): kits, sons sintetizados, samples importados, efeitos e Drum Machine.
+- **Pads:** modo **SMPL** nos decks (1–8; SHIFT 9–16); no painel **SAMPLER**, os 16 pads para ouvir e escolher, volume do pad e **IMPORTAR SAMPLE**.
+- **Quantize dos pads:** OFF, 1/16, 1/8 (padrão), 1/4, 1 compasso, na grade do deck que toca. Um toque até 30 ms depois de uma divisão toca na hora; pads em modo gate/repeat são sempre imediatos.
+- **Drum Machine segue o deck:** usa o andamento e o compasso do master (passo 0 na linha de compasso). Sem deck tocando com BPM, usa o próprio BPM.
+- **Nível do SAMPLER** no mixer e no painel. O sampler vai direto para o master, então entra na gravação.
+- **Disparos involuntários** (bug antigo dos Drum Pads), verificado por testes:
+  - nenhum pad toca por recomposição, restauração de estado, troca de modo/tela ou só pelo relógio do deck;
+  - os painéis sobre os pads bloqueiam os toques.
+
+## Gravação da mixagem
+
+![Gravações](screenshots/35-dj-gravacoes.png)
+
+- **● REC** grava a **saída final do DJ**: decks, efeitos, sampler e limitador. É a saída do próprio app, capturada dentro do motor: notificações e outros apps **não** entram.
+- **Formato:** WAV 16-bit estéreo, ~11 MB por minuto a 48 kHz, com dither TPDF.
+- **Controles:** pausar e retomar, **FINALIZAR**, **DESCARTAR**. Com uma gravação em andamento, o botão do topo mostra a duração e abre o painel, para nunca parar por acidente.
+- **Desempenho:** a thread de áudio só copia para um anel sem lock e um escritor grava o arquivo. Se o armazenamento atrasar, amostras são descartadas e contadas, nunca travam o som.
+- **Robustez:**
+  - armazenamento cheio para a gravação com aviso e mantém o arquivo até ali;
+  - o cabeçalho é atualizado a cada segundo, então mesmo se o app for morto o arquivo é tocável;
+  - para começar, exige 200 MB livres.
+- **Gravações:** lista com duração e tamanho; **A/B** abre a gravação num deck para conferir; **COMPARTILHAR** (FileProvider); **SALVAR EM MÚSICA** (copia para Música/FX Studio pela MediaStore, sem permissão); **APAGAR**.
+- **Custo** (computador de testes): o gravador não muda o tempo de processamento do áudio. No celular, a gravação usa 1 núcleo leve para escrever cerca de 190 KB/s. Medição real: modo J do Laboratório.
+
+## Permissões
+
+| Permissão | Para quê | Quando |
+|---|---|---|
+| Notificações | mostrar o serviço em primeiro plano (tocar com a tela apagada / em outro app) | ao ligar o motor do DJ |
+| Microfone | **só** a etapa de latência do Laboratório (o DJ Mode nunca grava o microfone) | ao executar a etapa |
+| Armazenamento / mídia | **nenhuma**: músicas pelo seletor do Android (permissão por documento) e gravações na pasta do app | — |
+| Salvar em Música | MediaStore (Android 10+), sem permissão | ao tocar em SALVAR EM MÚSICA |
 
 ## Persistência
 
-`dj.json` guarda biblioteca, pastas, histórico, contagem de execuções, BPM, cue e hot cues de cada faixa, mixer e o que estava em cada deck. Ao entrar de novo, os decks voltam carregados e **pausados** no início (nada toca sozinho).
+- **`dj.json`:** biblioteca, pastas, histórico, contagem de execuções; BPM, grade, confiança e cue/hot cues de cada faixa; mixer; quantize; master do sync; efeitos de cada slot (voltam desligados); ajustes do sampler; o que estava em cada deck.
+- **Drums:** kits e samples continuam em `drums.json`.
+- **Gravações:** `Android/data/com.fxstudio.app/files/Music/DJ/` (o que é salvo em Música fica fora do app).
+
+## Validação no aparelho: modo J
+
+**Validação › J.** As etapas automáticas rodam o motor de verdade no celular:
+- **autoteste** (análise, posição, SYNC, EQ, crossfader, os 22 efeitos em deck e master, sampler, gravação, folga de CPU);
+- **sessão ao vivo de 30 s** com dois decks, SYNC, efeitos, sampler e gravação, medindo CPU, falhas de buffer e memória.
+
+As etapas físicas pedem uma ação sua: latência pelo microfone, troca de rota, segundo plano, tela apagada, ligação/outro player, sessão de 10 min e escuta guiada.
+
+O relatório exportável separa automático de físico e nunca aprova etapa não executada. Roteiro em [`VALIDACAO_REDMI.md`](VALIDACAO_REDMI.md).
 
 ## Arquitetura (resumo)
 
-- `DjEngine` (C++): 2 decks + mixer dentro do mesmo fluxo Oboe (`Source::Dj`, modo exclusivo quando disponível), seguido do master compartilhado (limitador). Interpolação cúbica para velocidade variável; crossfade de 3 ms em saltos; comandos com carimbo de tempo (comando com mais de 250 ms é descartado; pausar nunca); faixas e efeitos trocados por ponteiros atômicos e liberados fora da thread de áudio. Sem alocação, lock ou syscall no callback.
-- `DjTrack`: cache PCM mapeado, escrita progressiva, contagem de referências; cue/hot cues salvos viajam com a faixa (aplicados mesmo se o motor ainda não estiver rodando).
-- `DjController` (Kotlin): biblioteca, carregamento (o mais recente vence; carregamentos antigos são cancelados), marcas, mixer, foco, histórico. `MediaCodecTrackDecoder` decodifica fora da thread de áudio. `DjStore` grava o JSON fora da thread de UI.
-- Ver [`ARCHITECTURE.md`](ARCHITECTURE.md) e os testes em [`TESTING.md`](TESTING.md).
+- **`DjEngine` (C++):**
+  - 2 decks e o mixer no fluxo Oboe do DJ (`Source::Dj`, exclusivo quando disponível), seguidos do sampler (`DrumEngine` no relógio de batidas do deck) e do master com limitador;
+  - interpolação cúbica, mais leitura por média no scratch rápido; crossfade de 3 ms em saltos;
+  - SYNC por bloco (andamento + PLL de fase); quantize na grade; roll e reverse com slip;
+  - comandos com carimbo de tempo: descartados após 250 ms, menos as solturas (pausa, soltar o jog, fim do roll/reverse);
+  - sem alocação, lock ou syscall no callback.
+- **`DjAnalysis`:** análise de BPM, grade e downbeat (thread de IO).
+- **`MixRecorder`:** gravação, com anel SPSC e thread escritora.
+- **`DjSelfTest`:** autoteste offline, executado igual no computador e no celular.
+- **Kotlin:**
+  - `DjController`: biblioteca, carregamento, análise, grade, sync, efeitos, sampler, foco;
+  - `DjRecorder`: arquivos WAV; `DjFx`: catálogo de efeitos;
+  - `DjLab`: modo J; `DjStore`: JSON fora da thread de UI.
 
-## Limitações desta etapa
+Detalhes em [`ARCHITECTURE.md`](ARCHITECTURE.md); testes em [`TESTING.md`](TESTING.md).
 
-- **Validação física pendente**: nada foi tocado ainda no Redmi com JBL. Ver o protocolo em [`VALIDACAO_REDMI.md`](VALIDACAO_REDMI.md) (seção DJ).
-- Sem **BPM automático, beatgrid, SYNC e quantize** (próxima etapa). Hoje o BPM vem do TAP.
-- Sem **key lock** (decisão aprovada: pitch convencional), sem **pré-escuta em fone separado** (split cue), sem UI de **efeitos de DJ** e **sampler** (os slots de FX por deck e master já existem no motor), sem **gravação** e sem modo de validação "J" no Lab.
-- Bluetooth adiciona a própria latência (150–250 ms típicos) a tudo, inclusive scratch e CUE.
+## Key lock (investigado, não incluído)
+
+Objetivo: mudar o BPM sem mudar o tom. Candidata: **Signalsmith Stretch** (C++11 header-only, licença **MIT**: compatível, exige a nota de copyright). Ela depende da biblioteca `signalsmith-linear` (também MIT). **Nada foi adicionado ao projeto.** O benchmark rodou numa pasta temporária, fora do repositório.
+
+Medição no computador de testes (1 núcleo Xeon 2,1 GHz), **2 decks**, blocos de 192 amostras a 48 kHz:
+
+| Preset | Velocidade | Média (× tempo real) | Pior callback (de 4 ms de orçamento) | Latência interna |
+|---|---|---|---|---|
+| default | 0,92 / 1,00 / 1,08 | 26,5 / 29,9 / 26,7 | 2,9 / 2,6 / **5,4 ms (135 %)** | 120 ms |
+| cheaper | 0,92 / 1,00 / 1,08 | 39,9 / 42,2 / 39,4 | 0,7 / 1,2 / 1,7 ms (18–43 %) | 140 ms |
+
+- **Na média, cabe.** Custa quase o mesmo que toda a cadeia atual do DJ (21× tempo real no autoteste), ou seja, dobraria o uso de CPU do áudio.
+- **O pior caso por callback é o problema.** A biblioteca processa em quadros de STFT, com picos. No preset padrão, um único callback passou do orçamento **já no computador**. Os núcleos do Redmi Note 13 4G (Helio G99) são ~2–3× mais lentos, então haveria cortes.
+- **Caminho viável, se aprovado:**
+  - preset "cheaper" numa **thread dedicada** com buffer de antecipação (~50–100 ms);
+  - key lock desligado durante scratch;
+  - re-preparo após saltos, com custo de latência extra no CUE e nos hot cues durante ~140 ms.
+
+  Exige medições no aparelho antes de entrar. **Recomendação:** manter fora desta versão e decidir após o modo J rodar no seu Redmi.
+
+## Limitações desta versão
+
+- **Validação física pendente:** os testes automatizados rodaram no computador (nativo e JVM/Robolectric). O modo J ainda precisa rodar no seu Redmi com a JBL. Latência de scratch/CUE pelo Bluetooth, aquecimento e CPU real só valem depois disso.
+- **Sem key lock** (ver acima).
+- **Sem pré-escuta em fone separado (split cue)** nem controle MIDI/USB: dependem de hardware/rotas que o Android não oferece de forma confiável com um único fluxo de saída. Ficam para o futuro.
+- **Análise de BPM:** roda no primeiro carregamento, não na biblioteca inteira de uma vez (exigiria decodificar todas as faixas).
+- **Andamento variável:** em músicas com tempo variável a grade é uma média, e o SYNC corrige por trechos.
+- **Formatos protegidos (DRM)** e faixas de streaming (Spotify) não podem ser carregados nos decks.
+- **Bluetooth** soma a própria latência (150–250 ms típicos) a tudo que sai do celular, inclusive scratch e CUE.
