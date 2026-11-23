@@ -331,6 +331,36 @@ void runDjSelfTest(const char* tmpDir, DjSelfTestResult& out) {
         const double secs = std::chrono::duration<double>(Clock::now() - c0).count();
         out.cpuRealtime = secs > 0.0 ? 10.0 / secs : 0.0;
     }
+    // ---- 9. key lock: pitch kept at +8 %, worst callback with both decks key-locked ----
+    {
+        DjEngine e;
+        e.prepare(sr);
+        put(e, 0, tone(sr, 30.0, 440.0, 0.4f, false));
+        put(e, 1, tone(44100.0f, 30.0, 440.0, 0.4f, false));
+        for (int d = 0; d < 2; ++d) { e.setParam(d, DjEngine::kPitch, 0.08f); e.setParam(d, DjEngine::kKeyLock, 1.0f); }
+        e.setGlobal(DjEngine::kCrossfader, -1.0f);
+        e.setParam(1, DjEngine::kXfAssign, 2.0f);
+        e.prepare(sr);
+        renderFor(e, 0.01, sr);
+        e.command(0, DjEngine::kPlay);
+        e.command(1, DjEngine::kPlay);
+        renderFor(e, 0.2, sr);
+        std::vector<float> l(192), r(192), all;
+        double worst = 0.0;
+        for (int b = 0; b < (int)(4.0 * sr / 192.0); ++b) {
+            std::fill(l.begin(), l.end(), 0.0f);
+            std::fill(r.begin(), r.end(), 0.0f);
+            const auto c0 = Clock::now();
+            e.renderAdd(l.data(), r.data(), 192);
+            worst = std::max(worst, std::chrono::duration<double, std::micro>(Clock::now() - c0).count());
+            all.insert(all.end(), l.begin(), l.end());
+        }
+        int z = 0;
+        for (size_t i = 1; i < all.size(); ++i) if ((all[i - 1] < 0) != (all[i] < 0)) ++z;
+        const double hz = z * 0.5 * sr / (double)all.size();
+        out.keyLockPitchErrorPct = std::fabs(hz - 440.0) / 440.0 * 100.0;
+        out.keyLockWorstUs = worst;
+    }
     out.elapsedMs = std::chrono::duration<double, std::milli>(Clock::now() - t0).count();
 }
 

@@ -151,6 +151,7 @@ class DjController(
         bridge.setParam(d, DjParam.FADER, k.fader)
         bridge.setParam(d, DjParam.XF_ASSIGN, k.assign(d).toFloat())
         bridge.setParam(d, DjParam.SYNC, if (k.sync) 1f else 0f)
+        bridge.setParam(d, DjParam.KEY_LOCK, if (k.keyLock) 1f else 0f)
     }
 
     private fun pushMaster() = bridge.setGlobal(DjParam.G_MASTER, _state.value.masterDb + if (_ducked.value) DUCK_DB else 0f)
@@ -184,6 +185,7 @@ class DjController(
     fun setFilter(d: Int, v: Float) = deck(d) { it.copy(filter = v.coerceIn(-1f, 1f)) }
     fun setFader(d: Int, v: Float) = deck(d) { it.copy(fader = v.coerceIn(0f, 1f)) }
     fun setXfAssign(d: Int, a: Int) = deck(d) { it.copy(xfAssign = a.coerceIn(0, 2)) }
+    fun setKeyLock(d: Int, on: Boolean) = deck(d) { it.copy(keyLock = on) }
 
     fun setCrossfader(v: Float) {
         val x = v.coerceIn(-1f, 1f)

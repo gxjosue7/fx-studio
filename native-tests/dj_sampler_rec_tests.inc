@@ -220,6 +220,8 @@ static void testSelfTest() {
     CHECK(r.samplerQuantizeErrorMs < 2.0, "self-test sampler %.2f ms", r.samplerQuantizeErrorMs);
     CHECK(r.recFrames == r.recExpected && r.recDropped == 0 && r.recHeaderOk, "self-test recorder");
     CHECK(r.cpuRealtime > 5.0, "self-test CPU %.1fx", r.cpuRealtime);
+    CHECK(r.keyLockPitchErrorPct < 0.5 && r.keyLockWorstUs < 600.0, "self-test key lock: pitch %.2f%%, worst callback %.0f us", r.keyLockPitchErrorPct, r.keyLockWorstUs);
+    std::printf("    self-test key lock: pitch error %.2f%%, worst callback (2 decks) %.0f us\n", r.keyLockPitchErrorPct, r.keyLockWorstUs);
 }
 
 }  // namespace djrtest

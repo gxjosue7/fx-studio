@@ -363,10 +363,10 @@ FX_JNI(jstring, nativeDjSelfTest)(JNIEnv* env, jobject, jstring tmpDir, jdoubleA
     fx::DjSelfTestResult r;
     fx::runDjSelfTest(dir, r);
     env->ReleaseStringUTFChars(tmpDir, dir);
-    double tmp[17] = {r.bpmFound, r.bpmError, r.gridErrorMs, r.confidence, r.positionErrorMs, r.syncErrorMs, r.eqKillDb, r.xfCenterDb,
+    double tmp[19] = {r.bpmFound, r.bpmError, r.gridErrorMs, r.confidence, r.positionErrorMs, r.syncErrorMs, r.eqKillDb, r.xfCenterDb,
                       (double)r.fxTested, (double)r.fxFailed, r.samplerQuantizeErrorMs, r.recFrames, r.recExpected, r.recDropped,
-                      r.recHeaderOk ? 1.0 : 0.0, r.cpuRealtime, r.elapsedMs};
-    env->SetDoubleArrayRegion(out, 0, std::min<jsize>(env->GetArrayLength(out), 17), tmp);
+                      r.recHeaderOk ? 1.0 : 0.0, r.cpuRealtime, r.elapsedMs, r.keyLockPitchErrorPct, r.keyLockWorstUs};
+    env->SetDoubleArrayRegion(out, 0, std::min<jsize>(env->GetArrayLength(out), 19), tmp);
     return env->NewStringUTF(r.fxFailedIds);
 }
 

@@ -21,6 +21,7 @@ const Range kDeckRanges[DjEngine::kDeckParamCount] = {
     {0.0f, 300.0f, 0.0f},  // bpm
     {0.0f, 36000.0f, 0.0f},// first beat (s)
     {0.0f, 1.0f, 0.0f},    // sync
+    {0.0f, 1.0f, 0.0f},    // key lock
 };
 const Range kGlobalRanges[DjEngine::kGlobalCount] = {
     {-1.0f, 1.0f, 0.0f}, {0.0f, 2.0f, 0.0f}, {-40.0f, 6.0f, 0.0f}, {0.0f, 1.0f, 0.0f}, {0.0f, 1.0f, 0.0f}};
@@ -110,6 +111,8 @@ struct DjEngine::Deck {
     bool syncPrev = false, needSnap = false, synced = false, syncPlaying = false;
     double effPitch = 0.0, syncCorr = 0.0;
     float phaseErr = 0.0f;
+    KeyLock keyLock;
+    float klMix = 0.0f;  // 0 = direct read, 1 = key-locked read (cross-faded over 10 ms)
     Smoother trim, eqL, eqM, eqH, fader;
     Biquad lp1a[2], lp1b[2], hp1a[2], hp1b[2], lp2a[2], lp2b[2], hp2a[2], hp2b[2], ap2[2];
     std::unique_ptr<Effect> filter;
@@ -199,6 +202,8 @@ void DjEngine::prepare(float sampleRate) {
             d.filterSet = d.get(kFilter);
         }
         for (auto& f : d.fx) f->prepare(sr_, kMaxBlock);
+        d.keyLock.prepare(sr_);
+        d.klMix = 0.0f;
     }
     for (auto& f : masterFx_) f->prepare(sr_, kMaxBlock);
     retire_.drain();
@@ -405,6 +410,7 @@ void DjEngine::jumpTo(Deck& d, double frame) {
     }
     d.pos = frame;
     if (d.scratching) d.target = frame;
+    d.keyLock.restart();  // the key-locked read follows the jump at once (5 ms cross-fade)
 }
 
 void DjEngine::handle(Deck& d, const Event& e) {
@@ -569,6 +575,9 @@ void DjEngine::renderDeck(Deck& d, float* l, float* r, int n) {
     const float gStep = 1.0f / (0.004f * sr_);
     const int xfLen = std::max(16, (int)(0.003f * sr_));
     const double maxScratch = 4.0 * (double)t.sampleRate() / sr_;
+    const double nativeStep = (double)t.sampleRate() / sr_;
+    const bool klOn = d.get(kKeyLock) > 0.5f;
+    const float klStep = 1.0f / (0.010f * sr_);
     for (int i = 0; i < n; ++i) {
         const bool audible = d.playing || d.scratching;
         if (d.scratching) d.playGain = 1.0f;
@@ -606,6 +615,16 @@ void DjEngine::renderDeck(Deck& d, float* l, float* r, int n) {
             b = b * (1.0f - w) + ob * w;
             d.oldPos += step;
             --d.xfRemain;
+        }
+        // key lock: normal forward playback only (scratch / reverse / cue preview stay direct, like a CDJ)
+        const bool klWant = klOn && !d.scratching && !d.reverse && step > 0.0;
+        if (klWant && d.klMix <= 0.0f) d.keyLock.reset();
+        d.klMix = klWant ? std::min(1.0f, d.klMix + klStep) : std::max(0.0f, d.klMix - klStep);
+        if (d.klMix > 0.0f) {
+            float ka, kb;
+            d.keyLock.process(pcm, avail, d.pos, nativeStep, ka, kb);
+            a += (ka - a) * d.klMix;
+            b += (kb - b) * d.klMix;
         }
         l[i] = a * d.playGain;
         r[i] = b * d.playGain;
@@ -657,6 +676,7 @@ void DjEngine::processBlock(float* outL, float* outR, int n) {
                 d.slipActive = d.rolling = d.reverse = d.censor = false;
                 d.needSnap = true;
                 d.syncCorr = 0.0;
+                d.keyLock.reset();
             }
         }
     }

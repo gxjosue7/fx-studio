@@ -27,6 +27,8 @@ struct DjSelfTestResult {
     bool recHeaderOk = false;
     // 2 decks + EQ + filter + 2 deck FX each + 2 master FX + sampler: x real time on this CPU
     double cpuRealtime = 0;
+    // key lock at +8 %: pitch error (% of 440 Hz) and worst 192-frame callback of 2 key-locked decks (us)
+    double keyLockPitchErrorPct = 99, keyLockWorstUs = 1e9;
     double elapsedMs = 0;
 };
 

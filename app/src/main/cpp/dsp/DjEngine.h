@@ -29,6 +29,7 @@
 
 #include "DjTrack.h"
 #include "FxSlot.h"
+#include "KeyLock.h"
 
 namespace fx {
 
@@ -58,6 +59,7 @@ public:
         kBpm,           // analysed / tapped BPM of the track (0 = unknown)
         kFirstBeat,     // seconds of the first beat (beat grid)
         kSync,          // 1 = follow the sync master (tempo + phase)
+        kKeyLock,       // 1 = tempo changes keep the pitch (WSOLA); bypassed while scratching / reversing
         kDeckParamCount
     };
     // xfader -1..1, curve 0 smooth/1 linear/2 sharp, master dB, quantize 0/1, sync master deck 0/1

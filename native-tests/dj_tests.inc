@@ -1,5 +1,6 @@
 // FX Studio — host tests for the DJ engine (included by dsp_tests.cpp).
 #include <unistd.h>
+#include <chrono>
 
 #include "../app/src/main/cpp/dsp/DjEngine.h"
 #include "../app/src/main/cpp/dsp/DjTrack.h"
@@ -635,6 +636,138 @@ static void testScratchAntiAliasing() {
     const double gain = 20.0 * std::log10(std::max(out, 1e-9) / std::max(plain, 1e-9));
     CHECK(gain < -15.0, "scratch alias energy reduced by %.1f dB (out %.4f, plain %.4f)", -gain, out, plain);
     std::printf("    scratch %.2fx on a 15 kHz tone: alias energy %.1f dB vs plain interpolation\n", speed, gain);
+}
+
+static void testKeyLock() {
+    const float sr = 48000.0f;
+    auto play = [&](float srcRate, float hz, double pitch, bool lock, double seconds, double* advanced = nullptr, int64_t* worstNs = nullptr) {
+        DjEngine e;
+        fresh(e, sr);
+        loadAndCollect(e, 0, sineTrack(srcRate, 40.0f, hz, 0.5f));
+        e.setGlobal(D::kCrossfader, -1.0f);
+        e.setParam(0, D::kPitch, (float)pitch);
+        e.setParam(0, D::kKeyLock, lock ? 1.0f : 0.0f);
+        e.prepare(sr);
+        render(e, 480);
+        e.command(0, D::kSeek, 0, 5.0);
+        e.command(0, D::kPlay);
+        render(e, 4800);
+        const double p0 = e.deckState(0).position;
+        Stereo out((size_t)(seconds * sr));
+        int64_t worst = 0;
+        for (size_t off = 0; off < out.l.size(); off += 192) {
+            const int n = (int)std::min<size_t>(192, out.l.size() - off);
+            const auto t0 = std::chrono::steady_clock::now();
+            e.renderAdd(out.l.data() + off, out.r.data() + off, n);
+            worst = std::max<int64_t>(worst, std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count());
+        }
+        if (advanced) *advanced = e.deckState(0).position - p0;
+        if (worstNs) *worstNs = worst;
+        return out;
+    };
+    for (float srcRate : {48000.0f, 44100.0f}) {
+        for (double pitch : {0.08, -0.08, 0.04}) {
+            double adv = 0;
+            const Stereo locked = play(srcRate, 440.0f, pitch, true, 2.0, &adv);
+            const Stereo plain = play(srcRate, 440.0f, pitch, false, 2.0);
+            const double fl = freqOf(locked.l, 4800, locked.l.size(), sr), fp = freqOf(plain.l, 4800, plain.l.size(), sr);
+            CHECK(std::fabs(fl - 440.0) < 440.0 * 0.004, "key lock @%.0f %+.0f%%: pitch kept %.1f Hz (plain %.1f Hz)", srcRate, pitch * 100, fl, fp);
+            CHECK(std::fabs(fp - 440.0 * (1 + pitch)) < 3.0, "without key lock the pitch follows the speed (%.1f Hz)", fp);
+            CHECK(std::fabs(adv - 2.0 * (1 + pitch)) < 0.01, "key lock keeps the tempo (%.3f s in 2 s)", adv);
+            // smoothness on a pure tone: no clicks, amplitude steady
+            float env0 = 1e9f, env1 = 0.0f;
+            for (size_t w = 4800; w + 480 <= locked.l.size(); w += 480) {
+                float pk = 0.0f;
+                for (size_t i = w; i < w + 480; ++i) pk = std::max(pk, std::fabs(locked.l[i]));
+                env0 = std::min(env0, pk); env1 = std::max(env1, pk);
+            }
+            CHECK(env1 / env0 < 1.12f && maxStep(locked.l, 4800, locked.l.size()) < 0.06f,
+                  "key-locked tone smooth (envelope %.2f..%.2f, max step %.3f)", env0, env1, maxStep(locked.l, 4800, locked.l.size()));
+        }
+    }
+    // transparency at 1.0x: the key-locked read equals the direct read (grains align exactly)
+    {
+        const Stereo a = play(48000.0f, 440.0f, 0.0, true, 1.0), b = play(48000.0f, 440.0f, 0.0, false, 1.0);
+        double err = 0, ref = 0;
+        for (size_t i = 4800; i < a.l.size(); ++i) { err += (a.l[i] - b.l[i]) * (a.l[i] - b.l[i]); ref += b.l[i] * b.l[i]; }
+        CHECK(10 * std::log10(ref / std::max(err, 1e-12)) > 60.0, "1.0x key lock is transparent (SNR %.1f dB)", 10 * std::log10(ref / std::max(err, 1e-12)));
+    }
+    // rhythm: a 120 BPM click track at +6 % with key lock: every click once, on time
+    {
+        DjEngine e;
+        fresh(e, sr);
+        loadAndCollect(e, 0, clickTrack(sr, 60.0f, 120.0, 0.25, 1000.0f));
+        e.setGlobal(D::kCrossfader, -1.0f);
+        e.setParam(0, D::kPitch, 0.06f);
+        e.setParam(0, D::kKeyLock, 1.0f);
+        e.prepare(sr);
+        render(e, 480);
+        e.command(0, D::kSeek, 0, 10.0);
+        e.command(0, D::kPlay);
+        render(e, 4800);
+        const double p0 = e.deckState(0).position;
+        const Stereo out = render(e, (int)(8.0 * sr));
+        const auto t = onsets(out.l, sr);
+        int expected = 0, worstMs = 0;
+        for (double bt = 0.25; bt < 60.0; bt += 0.5) if (bt > p0 + 0.03 && bt < p0 + 8.0 * 1.06 - 0.03) ++expected;
+        double worst = 0.0;
+        for (double x : t) {
+            const double trackT = p0 + x * 1.06;  // where the playhead was when this click came out
+            const double k = std::round((trackT - 0.25) / 0.5);
+            worst = std::max(worst, std::fabs(trackT - (0.25 + k * 0.5)) / 1.06);
+        }
+        (void)worstMs;
+        CHECK(std::abs((int)t.size() - expected) <= 1, "clicks with key lock: %zu (expected %d, no doubling)", t.size(), expected);
+        CHECK(worst < 0.025, "clicks on time with key lock (worst %.1f ms)", worst * 1000.0);
+    }
+    // jumps are immediate with key lock (hot cue): the new material comes out within 6 ms
+    {
+        DjEngine e;
+        fresh(e, sr);
+        std::vector<int16_t> v = sinePcm(sr, 30.0f, 300.0f, 300.0f, 0.5f);
+        for (size_t i = (size_t)(20.0 * sr) * 2; i < v.size(); ++i) v[i] = (int16_t)(v[i] / 8);  // quiet after 20 s
+        DjTrack* t = DjTrack::fromPcm(v.data(), (int64_t)v.size() / 2, sr);
+        loadAndCollect(e, 0, t);
+        e.setGlobal(D::kCrossfader, -1.0f);
+        e.setParam(0, D::kPitch, 0.05f);
+        e.setParam(0, D::kKeyLock, 1.0f);
+        e.prepare(sr);
+        render(e, 480);
+        e.command(0, D::kSeek, 0, 5.0);
+        e.command(0, D::kPlay);
+        render(e, 9600);
+        e.command(0, D::kHotCueSet, 0, 25.0);
+        e.command(0, D::kHotCueJump, 0);
+        const Stereo out = render(e, 9600);
+        float after = 0.0f;
+        for (size_t i = 288; i < 9600; ++i) after = std::max(after, std::fabs(out.l[i]));
+        CHECK(after < 0.1f, "jump reflected within 6 ms with key lock (peak after %.3f, quiet part 0.0625)", after);
+    }
+    // scratch bypasses key lock (the platter is direct), and nothing is unstable
+    {
+        DjEngine e;
+        fresh(e, sr);
+        loadAndCollect(e, 0, sineTrack(sr, 30.0f, 440.0f));
+        e.setParam(0, D::kKeyLock, 1.0f);
+        e.setParam(0, D::kPitch, 0.08f);
+        e.prepare(sr);
+        render(e, 480);
+        e.command(0, D::kPlay);
+        render(e, 9600);
+        e.command(0, D::kJogTouch, 0, 1.0);
+        for (int k = 0; k < 20; ++k) { e.command(0, D::kJogMove, 0, (k % 2 ? -0.05 : 0.05)); CHECK(finite(render(e, 960)), "scratch with key lock finite"); }
+        e.command(0, D::kJogTouch, 0, 0.0);
+        CHECK(finite(render(e, 9600)), "after scratch finite");
+    }
+    // CPU: worst 192-frame callback with key lock on two decks (host)
+    {
+        int64_t worstA = 0, worstB = 0;
+        play(44100.0f, 440.0f, 0.08, true, 10.0, nullptr, &worstA);
+        play(44100.0f, 440.0f, 0.08, false, 10.0, nullptr, &worstB);
+        const double budget = 192.0 / sr * 1e9;
+        std::printf("    key lock: worst 192-frame callback %.0f us with, %.0f us without (budget %.0f us)\n", worstA / 1000.0, worstB / 1000.0, budget / 1000.0);
+        CHECK(worstA < budget * 0.15, "key lock worst callback %.1f%% of the budget (1 deck)", worstA / budget * 100.0);
+    }
 }
 
 static void testStaleAndPauseAll() {

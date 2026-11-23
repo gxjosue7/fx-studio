@@ -102,7 +102,7 @@ class DjLab(
     // ------------------------------------------------------------------ self-test
     suspend fun selfTest(): StepResult {
         if (!NativeEngine.loaded) return StepResult("dj_selftest", Verdict.SKIPPED, "Biblioteca nativa indisponível")
-        val out = DoubleArray(17)
+        val out = DoubleArray(19)
         val failedFx = withContext(Dispatchers.Default) { NativeEngine.nativeDjSelfTest(context.cacheDir.path, out) }
         val d = linkedMapOf(
             "bpm_detectado" to "%.3f (erro %.3f; real 124)".format(out[0], out[1]),
@@ -115,6 +115,7 @@ class DjLab(
             "sampler_quantize_erro_ms" to "%.2f".format(out[10]),
             "gravacao" to "%.0f/%.0f quadros, perdidos %.0f, cabeçalho %s".format(out[11], out[12], out[13], if (out[14] > 0.5) "ok" else "INVÁLIDO"),
             "cpu_carga_dj_completa" to "%.1fx tempo real (≈%.0f%% de um núcleo)".format(out[15], if (out[15] > 0) 100.0 / out[15] else 100.0),
+            "key_lock" to "tom %.2f%% fora a +8%%; pior callback com 2 decks %.0f us (orçamento ~4000 us)".format(out[17], out[18]),
             "duracao_ms" to "%.0f".format(out[16]),
         )
         val problems = mutableListOf<String>()
@@ -127,6 +128,8 @@ class DjLab(
         if (out[10] >= 2.0) problems += "quantize do sampler fora do tempo"
         if (out[11] != out[12] || out[13] > 0 || out[14] < 0.5) problems += "gravação incompleta"
         if (out[15] < 3.0) problems += "pouca folga de CPU"
+        if (out[17] >= 0.5) problems += "key lock muda o tom"
+        if (out[18] > 1500.0) problems += "key lock pesado demais neste aparelho (desative o KEY)"
         return if (problems.isEmpty()) StepResult("dj_selftest", Verdict.PASS,
             "Motor do DJ correto neste aparelho (CPU da carga completa: %.1fx tempo real).".format(out[15]), d)
         else StepResult("dj_selftest", Verdict.FAIL, problems.joinToString("; "), d)

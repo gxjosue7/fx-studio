@@ -538,6 +538,8 @@ private fun DeckPanel(graph: AppGraph, d: Int, settings: DjDeckSettings, load: D
                     Spacer(Modifier.height(3.dp))
                     ToggleKey("MASTER", syncMaster == d, Fx.Amber, Modifier.fillMaxWidth().testTag("dj_master_$d"), small = true) { dj.setSyncMaster(d) }
                     Spacer(Modifier.height(3.dp))
+                    ToggleKey("KEY", settings.keyLock, Fx.Cyan, Modifier.fillMaxWidth().testTag("dj_key_$d"), small = true) { dj.setKeyLock(d, !settings.keyLock) }
+                    Spacer(Modifier.height(3.dp))
                     // while following, the fader shows the tempo SYNC applies and does not move it
                     PitchFader(if (synced) settings.copy(pitch = effPitch.coerceIn(-settings.pitchRange, settings.pitchRange)) else settings,
                         locked = synced,

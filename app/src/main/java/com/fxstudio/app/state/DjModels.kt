@@ -55,6 +55,8 @@ data class DjDeckSettings(
     /** Crossfader side: 0 = A, 1 = THRU, 2 = B; -1 = the deck's own side (A for deck 1, B for deck 2). */
     val xfAssign: Int = -1,
     val sync: Boolean = false,
+    /** Tempo changes keep the pitch (WSOLA key lock; direct while scratching). */
+    val keyLock: Boolean = false,
 ) {
     fun assign(deck: Int): Int = if (xfAssign in 0..2) xfAssign else if (deck == 0) 0 else 2
 }
@@ -195,7 +197,7 @@ object DjCmd {
 /** Deck parameters (must match DjEngine::DeckParam) and globals. */
 object DjParam {
     const val PITCH = 0; const val TRIM = 1; const val EQ_LOW = 2; const val EQ_MID = 3; const val EQ_HIGH = 4; const val FILTER = 5
-    const val FADER = 6; const val XF_ASSIGN = 7; const val BPM = 8; const val FIRST_BEAT = 9; const val SYNC = 10
+    const val FADER = 6; const val XF_ASSIGN = 7; const val BPM = 8; const val FIRST_BEAT = 9; const val SYNC = 10; const val KEY_LOCK = 11
     const val G_CROSSFADER = 0; const val G_CURVE = 1; const val G_MASTER = 2; const val G_QUANTIZE = 3; const val G_SYNC_MASTER = 4
 }
 
