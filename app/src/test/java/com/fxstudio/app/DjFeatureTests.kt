@@ -148,6 +148,19 @@ class DjFeatureTests {
         assertEquals(k.pitch, bridge.params[1 to DjParam.PITCH]!!, 1e-6f)
     }
 
+    @Test fun keyLockReachesTheEngineAndIsSaved() = runTest {
+        val dj = controller()
+        assertEquals(0f, bridge.params[0 to DjParam.KEY_LOCK] ?: 0f, 0f)  // off by default
+        dj.setKeyLock(0, true)
+        assertEquals(1f, bridge.params[0 to DjParam.KEY_LOCK]!!, 0f)
+        assertEquals(0f, bridge.params[1 to DjParam.KEY_LOCK] ?: 0f, 0f)  // per deck
+        assertTrue(dj.state.value.decks[0].keyLock)
+        assertTrue(saved.last().decks[0].keyLock)
+        dj.setKeyLock(0, false)
+        assertEquals(0f, bridge.params[0 to DjParam.KEY_LOCK]!!, 0f)
+        assertFalse(saved.last().decks[0].keyLock)
+    }
+
     @Test fun syncNeedsABeatGrid() = runTest {
         bridge.analysis = null
         val dj = controller()

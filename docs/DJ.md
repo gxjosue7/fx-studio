@@ -82,7 +82,8 @@ Na primeira vez que uma faixa é carregada, o app analisa o áudio decodificado 
 | **Pads — FX** | ECHO, REVERB, FLANGER, PHASER, SWEEP, REPEAT, CRUSH, BRAKE (liga/desliga no deck; usa os 2 slots). |
 | **Pads — SMPL** | sampler: pads 1–8 do kit (SHIFT: 9–16). |
 | **Jog** | prato = scratch (1 volta = 1,8 s, disco de 33⅓); borda = pitch bend tocando, avanço curto parado. Scratch rápido com leitura anti-aliasing (−16,7 dB de aliasing a 3×). |
-| **Tempo fader** | ±8 / 16 / 50 %; para baixo = mais rápido; duplo toque zera. Pitch convencional (sem key lock). |
+| **Tempo fader** | ±8 / 16 / 50 %; para baixo = mais rápido; duplo toque zera. Com **KEY** desligado, o tom acompanha a velocidade (pitch de vinil). |
+| **KEY** (key lock) | botão por deck, abaixo de MASTER: muda o BPM **sem mudar o tom**. Desliga sozinho durante scratch e REV, e volta ao soltar. |
 | **Waveform / visão geral** | zoom 4/8/16 s (duplo toque); visão geral: toque busca com o deck parado, **toque longo** tocando. |
 
 ## Efeitos
@@ -167,30 +168,36 @@ O relatório exportável separa automático de físico e nunca aprova etapa não
 
 Detalhes em [`ARCHITECTURE.md`](ARCHITECTURE.md); testes em [`TESTING.md`](TESTING.md).
 
-## Key lock (investigado, não incluído)
+## Key lock (KEY)
 
-Objetivo: mudar o BPM sem mudar o tom. Candidata: **Signalsmith Stretch** (C++11 header-only, licença **MIT**: compatível, exige a nota de copyright). Ela depende da biblioteca `signalsmith-linear` (também MIT). **Nada foi adicionado ao projeto.** O benchmark rodou numa pasta temporária, fora do repositório.
+Muda o andamento sem mudar o tom. Botão **KEY** em cada deck; vale também com SYNC.
 
-Medição no computador de testes (1 núcleo Xeon 2,1 GHz), **2 decks**, blocos de 192 amostras a 48 kHz:
+**Como funciona (WSOLA, código próprio, sem bibliotecas novas):**
 
-| Preset | Velocidade | Média (× tempo real) | Pior callback (de 4 ms de orçamento) | Latência interna |
-|---|---|---|---|---|
-| default | 0,92 / 1,00 / 1,08 | 26,5 / 29,9 / 26,7 | 2,9 / 2,6 / **5,4 ms (135 %)** | 120 ms |
-| cheaper | 0,92 / 1,00 / 1,08 | 39,9 / 42,2 / 39,4 | 0,7 / 1,2 / 1,7 ms (18–43 %) | 140 ms |
+- a faixa é lida em grãos de ~43 ms (passo de ~21 ms) na velocidade original, a partir da posição atual do deck;
+- cada grão novo procura, numa janela de ±10 ms, o ponto que melhor se encaixa no anterior (correlação), e os dois se cruzam suavemente;
+- custo constante por grão, sem picos e sem latência adicional: CUE, hot cues e saltos continuam imediatos (re-sincroniza em ~5 ms);
+- durante **scratch** e **REV** o key lock fica desligado (o som de vinil é o esperado) e volta com um cruzamento de 10 ms.
 
-- **Na média, cabe.** Custa quase o mesmo que toda a cadeia atual do DJ (21× tempo real no autoteste), ou seja, dobraria o uso de CPU do áudio.
-- **O pior caso por callback é o problema.** A biblioteca processa em quadros de STFT, com picos. No preset padrão, um único callback passou do orçamento **já no computador**. Os núcleos do Redmi Note 13 4G (Helio G99) são ~2–3× mais lentos, então haveria cortes.
-- **Caminho viável, se aprovado:**
-  - preset "cheaper" numa **thread dedicada** com buffer de antecipação (~50–100 ms);
-  - key lock desligado durante scratch;
-  - re-preparo após saltos, com custo de latência extra no CUE e nos hot cues durante ~140 ms.
+**Medições automáticas** (computador de testes, blocos de 192 amostras, orçamento de 4 ms):
 
-  Exige medições no aparelho antes de entrar. **Recomendação:** manter fora desta versão e decidir após o modo J rodar no seu Redmi.
+| Item | Resultado |
+|---|---|
+| Tom a ±8 % (48 kHz e 44,1 kHz) | erro abaixo de 0,4 % (autoteste: 0,00 %) |
+| Andamento | exato (o deck avança na velocidade do fader) |
+| Velocidade 1,00× | transparente (SNR acima de 60 dB) |
+| Batidas a +6 % | no tempo, sem batidas duplicadas |
+| Pior callback, 1 deck | 125 µs com KEY contra 71 µs sem (3 % do orçamento) |
+| Pior callback, 2 decks (autoteste) | 180 µs |
+
+**Por que não Signalsmith Stretch** (MIT, avaliada antes): no mesmo computador, o preset padrão teve pior callback de 2,6 a 5,4 ms com 2 decks, até 135 % do orçamento, e 120 ms de latência interna. WSOLA ficou 15 a 30 vezes abaixo, com qualidade suficiente para a faixa de DJ (±8 a ±16 %). Em ±50 % o WSOLA ainda funciona, mas soa mais "granulado".
+
+**No Redmi:** o autoteste do modo J mede o tom e o pior callback de 2 decks com KEY no próprio aparelho, e marca problema acima de 1500 µs. **Ainda não foi rodado no aparelho.**
 
 ## Limitações desta versão
 
 - **Validação física pendente:** os testes automatizados rodaram no computador (nativo e JVM/Robolectric). O modo J ainda precisa rodar no seu Redmi com a JBL. Latência de scratch/CUE pelo Bluetooth, aquecimento e CPU real só valem depois disso.
-- **Sem key lock** (ver acima).
+- **Key lock:** a qualidade cai em andamentos extremos (±50 %); vozes sustentadas podem soar levemente "granuladas".
 - **Sem pré-escuta em fone separado (split cue)** nem controle MIDI/USB: dependem de hardware/rotas que o Android não oferece de forma confiável com um único fluxo de saída. Ficam para o futuro.
 - **Análise de BPM:** roda no primeiro carregamento, não na biblioteca inteira de uma vez (exigiria decodificar todas as faixas).
 - **Andamento variável:** em músicas com tempo variável a grade é uma média, e o SYNC corrige por trechos.

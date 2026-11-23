@@ -38,7 +38,7 @@ O Modo D só é aprovado com **todas** as medições aprovadas e todas as respos
 
 Automáticas (o app faz sozinho; deixe o celular parado):
 1. **Preparação** — confere decks carregados, BPM, foco de áudio e saída.
-2. **Autoteste do motor no aparelho** — ~5 s: análise de BPM, posição, SYNC, EQ, crossfader, os 22 efeitos do DJ em deck e master, quantize do sampler, gravação e folga de CPU **no processador do seu Redmi**.
+2. **Autoteste do motor no aparelho** — ~5 s: análise de BPM, posição, SYNC, EQ, crossfader, os 22 efeitos do DJ em deck e master, quantize do sampler, gravação, key lock (tom e pior callback de 2 decks com KEY) e folga de CPU **no processador do seu Redmi**.
 3. **Sessão ao vivo de 30 s** — os dois decks tocam juntos (SYNC se houver BPM), com efeitos nos decks e no master, pads do sampler e gravação. Mede CPU, falhas de buffer, memória, sincronia e o arquivo gravado. (Usa o seu som: baixe o volume se quiser.)
 
 Físicas (pedem uma ação sua):

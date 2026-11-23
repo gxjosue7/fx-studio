@@ -87,8 +87,8 @@ Kotlin 2.2 · Jetpack Compose (BOM 2025.12) · Material 3 · Coroutines · kotli
 
 ## Limitações conhecidas
 
-- **Validação física pendente:** Modo Independente, Drums e DJ Mode foram testados no computador (4788 verificações nativas, 124 testes JVM/UI), mas não no Redmi com Spotify + JBL. Bluetooth, segundo plano, interrupções, CPU real e escuta dependem do aparelho: Laboratório, abas **I**, **D** e **J** (roteiro em `docs/VALIDACAO_REDMI.md`).
-- DJ Mode: sem key lock (investigado e documentado; não incluído), sem pré-escuta em fone separado e sem MIDI/USB (ver `docs/DJ.md`).
+- **Validação física pendente:** Modo Independente, Drums e DJ Mode foram testados no computador (4839 verificações nativas, 125 testes JVM/UI), mas não no Redmi com Spotify + JBL. Bluetooth, segundo plano, interrupções, CPU real e escuta dependem do aparelho: Laboratório, abas **I**, **D** e **J** (roteiro em `docs/VALIDACAO_REDMI.md`).
+- DJ Mode: key lock (KEY) incluído e testado no computador, ainda sem medição no aparelho; sem pré-escuta em fone separado e sem MIDI/USB (ver `docs/DJ.md`).
 
 - Efeitos no áudio do Spotify dependem do modo aprovado no laboratório (ver relatório). No Modo A só funcionam efeitos aditivos. No Modo C só os efeitos da plataforma.
 - A latência do Bluetooth (tipicamente 150–250 ms) soma-se a tudo que o FX Studio toca. O laboratório mede o valor real.
