@@ -96,7 +96,10 @@ class DjController(
         val marks = s.marks.mapValues { (_, m) -> m.copy(hotCues = (m.hotCues + List(HOT_CUES) { -1.0 }).take(HOT_CUES)) }
         // effects are never restored switched on (a brake or a kill must not greet the next session)
         val fx = (s.fx + List(6) { DjFxSlot() }).take(6).map { it.copy(enabled = false) }
-        return s.copy(decks = decks, loaded = loaded, marks = marks, crossfaderCurve = s.crossfaderCurve.coerceIn(0, 2), fx = fx,
+        val valid = s.collections.map { it.id }.toHashSet() + s.folders
+        val library = if (s.library.none { it.collection != null && it.collection != "" && it.collection !in valid }) s.library
+            else s.library.map { e -> if (e.collection != null && e.collection != "" && e.collection !in valid) e.copy(collection = null) else e }
+        return s.copy(library = library, decks = decks, loaded = loaded, marks = marks, crossfaderCurve = s.crossfaderCurve.coerceIn(0, 2), fx = fx,
             syncMaster = s.syncMaster.coerceIn(0, 1))
     }
 
@@ -890,14 +893,107 @@ class DjController(
     fun removeTrack(id: String) {
         val e = entry(id) ?: return
         edit { s -> s.copy(library = s.library.filter { it.id != id }, marks = s.marks - id, history = s.history.filter { it != id }) }
-        if (e.folder == null) library.releasePermission(e.uri)
-        if (_loads.value.none { it.trackId == id }) scope.launch(io) { cache.delete(DjLibrary.cacheKey(e)) }
+        // Android's permission bookkeeping and the cache files are I/O: never on the UI thread (a
+        // removal used to stall the list's scrolling for a moment).
+        val drop = _loads.value.none { it.trackId == id }
+        scope.launch(io) {
+            if (e.folder == null) library.releasePermission(e.uri)
+            if (drop) cache.delete(DjLibrary.cacheKey(e))
+        }
     }
 
+    /** Removes an imported folder and its tracks (the files stay on the phone). Tracks filed in from elsewhere only leave it. */
     fun removeFolder(tree: String) {
         val gone = _state.value.library.filter { it.folder == tree }.map { it.id }.toSet()
-        edit { s -> s.copy(folders = s.folders - tree, library = s.library.filter { it.id !in gone }, marks = s.marks - gone, history = s.history.filter { it !in gone }) }
-        library.releasePermission(tree)
+        edit { s ->
+            s.copy(
+                folders = s.folders - tree, folderNames = s.folderNames - tree,
+                library = s.library.filter { it.id !in gone }.map { if (it.collection == tree) it.copy(collection = null) else it },
+                marks = s.marks - gone, history = s.history.filter { it !in gone },
+            )
+        }
+        scope.launch(io) { library.releasePermission(tree) }
+    }
+
+    // ---- folders of the user, names, filing ----
+
+    /** Creates a folder; returns its key, or null for an empty name. */
+    fun createFolder(name: String): String? {
+        val n = name.trim().take(MAX_NAME)
+        if (n.isEmpty()) return null
+        var id: String
+        synchronized(lock) {
+            var k = 0
+            do { id = "c" + clock().toString(36) + (if (k == 0) "" else k.toString()); k++ } while (_state.value.collections.any { it.id == id })
+            val c = DjCollection(id, n, clock())
+            _state.value = _state.value.copy(collections = _state.value.collections + c)
+            persist(_state.value)
+        }
+        return id
+    }
+
+    /** Renames a folder of the user or an imported one (the real folder on the phone keeps its name). */
+    fun renameFolder(key: String, name: String) {
+        val n = name.trim().take(MAX_NAME)
+        edit { s ->
+            when {
+                n.isEmpty() -> s
+                s.collections.any { it.id == key } -> s.copy(collections = s.collections.map { if (it.id == key) it.copy(name = n) else it })
+                key in s.folders -> s.copy(folderNames = s.folderNames + (key to n))
+                else -> s
+            }
+        }
+    }
+
+    /** Deletes a folder of the user (its tracks stay in the library, loose) or removes an imported one with its tracks. */
+    fun deleteFolder(key: String) {
+        if (key in _state.value.folders) { removeFolder(key); return }
+        edit { s ->
+            s.copy(collections = s.collections.filter { it.id != key },
+                library = s.library.map { if (it.collection == key) it.copy(collection = null) else it })
+        }
+    }
+
+    /** Files tracks in a folder ([key]) or takes them out of any folder (null). Nothing is copied or moved on the phone. */
+    fun moveTracks(ids: Collection<String>, key: String?) {
+        val want = ids.toHashSet()
+        if (want.isEmpty()) return
+        edit { s ->
+            if (key != null && !DjLibrary.isFolderKey(s, key)) return@edit s
+            s.copy(library = s.library.map { e ->
+                if (e.id !in want) e else e.copy(collection = when (key) { null -> ""; e.folder -> null; else -> key })
+            })
+        }
+    }
+
+    fun renameTrack(id: String, title: String) {
+        val n = title.trim().take(MAX_NAME)
+        if (n.isEmpty()) return
+        edit { s -> s.copy(library = s.library.map { if (it.id == id) it.copy(title = n) else it }) }
+        _loads.update { l -> l.map { if (it.trackId == id) it.copy(title = n) else it } }
+    }
+
+    // ---- send to a deck ----
+
+    /** The deck a track can go to without cutting anything live: one that is not playing (an empty one first). Null: both play. */
+    fun freeDeck(): Int? {
+        val idle = (0 until DECKS).filter { !fresh(it).playing }
+        if (idle.isEmpty()) return null
+        idle.firstOrNull { _loads.value[it].trackId == null }?.let { return it }
+        if (idle.size == 1) return idle[0]
+        // both stopped with tracks: the one whose track was played longer ago (B on a tie)
+        val last = { d: Int -> entry(_loads.value[d].trackId)?.lastPlayedAt ?: 0L }
+        return if (last(0) < last(1)) 0 else 1
+    }
+
+    /** Swipe in the library: puts the track on the deck that is not playing. Returns that deck, or null (and says why). */
+    fun loadOnFreeDeck(trackId: String): Int? {
+        val e = entry(trackId) ?: return null
+        val d = freeDeck()
+        if (d == null) { notice("Os dois decks estão tocando: pare um para carregar"); return null }
+        if (!load(d, trackId)) return null
+        notice("“${e.title}” no deck ${if (d == 0) "A" else "B"}")
+        return d
     }
 
     /** One-line state for the notification ("A ▶ Title · B ⏸"). */
@@ -918,6 +1014,7 @@ class DjController(
         const val DECKS = 2
         const val HOT_CUES = 8
         const val DUCK_DB = -12f
+        const val MAX_NAME = 80
         /** Analysis version (DjAnalysis kDjAnalysisVersion): older results are recomputed on load. */
         const val ANALYSIS_VERSION = 1
         /** Audio under one jog turn (must match DjEngine::kFramesPerRevSeconds). */

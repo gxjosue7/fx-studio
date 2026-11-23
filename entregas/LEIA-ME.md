@@ -1,12 +1,13 @@
-# Entregas — FX Studio 1.2.1 (Modo Independente + Drums + DJ Mode + key lock)
+# Entregas — FX Studio 1.3.0 (Modo Independente + Drums + DJ Mode + biblioteca com pastas)
 
 | Arquivo | Bytes | SHA-256 |
 |---|---|---|
-| FX-Studio-release.apk | 9333792 | d7ea4cae67c1f3495f0bd0209ca1463df0bd2926addda2e9bb6340d3b9717628 |
-| FX-Studio-debug.apk | 70983536 | 4ac7496f638e4bbaa53f3956db036c313c37d550ec8bad8ff5f653bd7a903dd4 |
+| FX-Studio-release.apk | 9366560 | 4609d9e2f3bb8c63059f1dd41cfea2552131799aefd6102c3177da7cad57e912 |
+| FX-Studio-debug.apk | 71180144 | af87207f5609c29ded0b33cbcb6231397bb9f01b1d5822813cdd386e16711085 |
 
-- Gerados a partir do commit 65c6b6c + versão 1.2.1 (versionCode 4), branch main.
-- Novo na 1.2.1: **KEY (key lock)** por deck no DJ: muda o BPM sem mudar o tom (desliga sozinho no scratch/REV). Testado no computador; medição no Redmi pelo autoteste do modo J.
+- Versão 1.3.0 (versionCode 5), branch main.
+- Novo na 1.3.0: **biblioteca** com pastas (criar, nomear, mover, segurar e arrastar), renomear faixas, filtro TODOS/PASTAS/ARQUIVOS, **deslizar a faixa para a direita = carregar no deck que não está tocando**, aba **Biblioteca** fora do DJ Mode, remoção sem travar o scroll.
+- Da 1.2.1: **KEY (key lock)** por deck no DJ: muda o BPM sem mudar o tom (desliga sozinho no scratch/REV). Testado no computador; medição no Redmi pelo autoteste do modo J.
 - DJ Mode completo:
   - BPM automático com grade de batidas, SYNC de andamento e fase, QUANTIZE;
   - roll e reverse com slip;

@@ -32,7 +32,16 @@ data class DjTrackEntry(
     /** The user moved the grid (first beat): a new analysis keeps it. */
     val gridEdited: Boolean = false,
     val analysisVersion: Int = 0,
+    /**
+     * Where the user filed the track: id of a [DjCollection], a folder (tree URI) of the library,
+     * "" for "no folder" or null for "wherever it came from" (its [folder], if any).
+     */
+    val collection: String? = null,
 )
+
+/** A folder the user created inside the app (a label for tracks: files are never moved or copied). */
+@Serializable
+data class DjCollection(val id: String, val name: String, val createdAt: Long = 0L)
 
 /** Per-track performance data that survives app restarts. */
 @Serializable
@@ -65,6 +74,10 @@ data class DjDeckSettings(
 data class DjState(
     val library: List<DjTrackEntry> = emptyList(),
     val folders: List<String> = emptyList(),
+    /** Folders created by the user. */
+    val collections: List<DjCollection> = emptyList(),
+    /** Names the user gave to imported folders (tree URI -> name). */
+    val folderNames: Map<String, String> = emptyMap(),
     /** Most recent first (track ids). */
     val history: List<String> = emptyList(),
     val marks: Map<String, DjTrackMarks> = emptyMap(),
@@ -286,7 +299,36 @@ object DjLibrary {
 
     fun titleFromName(name: String): String = name.substringBeforeLast('.').ifBlank { name }
 
-    fun normalize(s: String): String = Normalizer.normalize(s, Normalizer.Form.NFD).replace(Regex("\\p{M}+"), "").lowercase()
+    private val diacritics = Regex("\\p{M}+")
+
+    fun normalize(s: String): String = Normalizer.normalize(s, Normalizer.Form.NFD).replace(diacritics, "").lowercase()
+
+    /** Where a track is shown: the folder key (user folder id or imported tree URI), null = loose. */
+    fun collectionOf(e: DjTrackEntry): String? = when (e.collection) { null -> e.folder; "" -> null; else -> e.collection }
+
+    /** One folder of the library as the browser shows it. */
+    data class Folder(val key: String, val name: String, val user: Boolean, val count: Int)
+
+    /** "primary:Music/Sets" for a tree URI. */
+    fun folderLabel(tree: String): String {
+        val raw = tree.substringAfterLast("/tree/", tree)
+        val id = runCatching { java.net.URLDecoder.decode(raw.replace("+", "%2B"), "UTF-8") }.getOrDefault(raw)
+        return id.substringAfter(':', id).ifBlank { id }
+    }
+
+    fun folderName(s: DjState, key: String): String =
+        s.collections.firstOrNull { it.id == key }?.name ?: s.folderNames[key]?.takeIf { it.isNotBlank() } ?: folderLabel(key)
+
+    /** Every folder (the user's and the imported ones) with its track count, by name. */
+    fun folders(s: DjState): List<Folder> {
+        val counts = HashMap<String, Int>()
+        for (e in s.library) collectionOf(e)?.let { counts.merge(it, 1, Int::plus) }
+        val all = s.collections.map { Folder(it.id, it.name, true, counts[it.id] ?: 0) } +
+            s.folders.map { Folder(it, folderName(s, it), false, counts[it] ?: 0) }
+        return all.sortedBy { normalize(it.name) }
+    }
+
+    fun isFolderKey(s: DjState, key: String): Boolean = s.collections.any { it.id == key } || key in s.folders
 
     fun filter(entries: List<DjTrackEntry>, query: String, sort: DjSort): List<DjTrackEntry> {
         val terms = normalize(query).split(' ').filter { it.isNotBlank() }
@@ -294,13 +336,40 @@ object DjLibrary {
             val hay = normalize(e.title + " " + e.artist + " " + e.album)
             terms.all { it in hay }
         }
+        // sort keys are computed once per track, not once per comparison
         return when (sort) {
             DjSort.RECENT -> f.sortedByDescending { it.addedAt }
-            DjSort.TITLE -> f.sortedBy { normalize(it.title) }
-            DjSort.ARTIST -> f.sortedWith(compareBy({ normalize(it.artist).ifBlank { "\uffff" } }, { normalize(it.title) }))
-            DjSort.BPM -> f.sortedWith(compareBy({ if (it.bpm > 0f) it.bpm else Float.MAX_VALUE }, { normalize(it.title) }))
+            DjSort.TITLE -> f.map { normalize(it.title) to it }.sortedBy { it.first }.map { it.second }
+            DjSort.ARTIST -> f.map { Triple(normalize(it.artist).ifBlank { "\uffff" }, normalize(it.title), it) }
+                .sortedWith(compareBy({ it.first }, { it.second })).map { it.third }
+            DjSort.BPM -> f.map { Triple(if (it.bpm > 0f) it.bpm else Float.MAX_VALUE, normalize(it.title), it) }
+                .sortedWith(compareBy({ it.first }, { it.second })).map { it.third }
             DjSort.DURATION -> f.sortedBy { it.durationMs }
             DjSort.PLAYED -> f.sortedWith(compareByDescending<DjTrackEntry> { it.playCount }.thenByDescending { it.lastPlayedAt })
+        }
+    }
+
+    /** Which entries of the library the browser lists. */
+    enum class Filter(val label: String) { ALL("TODOS"), FOLDERS("PASTAS"), FILES("ARQUIVOS") }
+
+    sealed interface Item {
+        data class Dir(val folder: Folder) : Item
+        data class Track(val entry: DjTrackEntry) : Item
+    }
+
+    /**
+     * What the library browser shows. [open] = inside a folder: its tracks. Otherwise: ARQUIVOS = every
+     * track; PASTAS = the folders; TODOS = the folders, then the tracks that are in no folder. A search
+     * looks at folder names (TODOS, PASTAS) and at every track (TODOS, ARQUIVOS).
+     */
+    fun browse(s: DjState, filter: Filter, query: String, sort: DjSort, open: String?): List<Item> {
+        if (open != null) return filter(s.library.filter { collectionOf(it) == open }, query, sort).map { Item.Track(it) }
+        val terms = normalize(query).split(' ').filter { it.isNotBlank() }
+        val dirs = folders(s).filter { f -> terms.isEmpty() || normalize(f.name).let { n -> terms.all { it in n } } }.map { Item.Dir(it) }
+        return when (filter) {
+            Filter.FILES -> filter(s.library, query, sort).map { Item.Track(it) }
+            Filter.FOLDERS -> dirs
+            Filter.ALL -> dirs + filter(if (terms.isEmpty()) s.library.filter { collectionOf(it) == null } else s.library, query, sort).map { Item.Track(it) }
         }
     }
 

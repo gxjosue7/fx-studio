@@ -513,10 +513,12 @@ class DjTests {
         assertEquals(2, dj.state.value.library.count { it.folder == "content://tree/x" })
         assertNull(dj.import.value)
         dj.removeFolder("content://tree/x")
+        advanceUntilIdle()  // the permission is released off the UI thread
         assertEquals(2, dj.state.value.library.size)
         assertTrue("content://tree/x" in lib.released)
         val a = dj.state.value.library.first { it.title == "a" }
         dj.removeTrack(a.id)
+        advanceUntilIdle()
         assertEquals(listOf("b"), dj.state.value.library.map { it.title })
         assertTrue(a.uri in lib.released)
     }

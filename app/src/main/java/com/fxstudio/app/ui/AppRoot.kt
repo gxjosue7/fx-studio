@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Album
+import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.Science
@@ -41,6 +42,7 @@ enum class Tab(val label: String, val icon: ImageVector) {
     RACK("Efeitos", Icons.Rounded.GraphicEq),
     PRESETS("Presets", Icons.Rounded.LibraryMusic),
     DIRECT("Direto", Icons.Rounded.Tune),
+    LIBRARY("Biblioteca", Icons.Rounded.FolderOpen),
     DJ("DJ", Icons.Rounded.Album),
     LAB("Validação", Icons.Rounded.Science),
 }
@@ -118,6 +120,7 @@ fun AppRoot(graph: AppGraph, actions: UiActions, navRequest: MutableStateFlow<Ta
                         Tab.RACK -> RackScreen(graph, actions)
                         Tab.PRESETS -> PresetsScreen(graph)
                         Tab.DIRECT -> DirectScreen(graph, actions)
+                        Tab.LIBRARY -> LibraryScreen(graph, actions)
                         Tab.LAB -> LabScreen(graph, actions)
                         Tab.DJ -> {}
                     }

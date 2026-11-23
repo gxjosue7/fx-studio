@@ -81,13 +81,14 @@ Kotlin 2.2 · Jetpack Compose (BOM 2025.12) · Material 3 · Coroutines · kotli
 - [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md): motor em tempo real, threading, cadeia, extensibilidade.
 - [`docs/EFFECTS.md`](docs/EFFECTS.md): os 60 efeitos, parâmetros e compatibilidade por modo.
 - [`docs/DRUMS.md`](docs/DRUMS.md): Drum Pads, Drum Machine, Kits, Drum FX, persistência e proteção contra disparos involuntários.
+- [`CLAUDE.md`](CLAUDE.md) e [`docs/PROXIMA_SESSAO.md`](docs/PROXIMA_SESSAO.md): memória do projeto, regras e pendências.
 - [`docs/DJ.md`](docs/DJ.md): DJ Mode (decks, BPM e grade, SYNC e quantize, efeitos, sampler, gravação, foco de áudio, segundo plano, key lock, limitações).
 - [`docs/TESTING.md`](docs/TESTING.md): o que foi testado, resultados e o que está pendente.
 - [`docs/screenshots/`](docs/screenshots/): telas renderizadas a partir do código real.
 
 ## Limitações conhecidas
 
-- **Validação física pendente:** Modo Independente, Drums e DJ Mode foram testados no computador (4839 verificações nativas, 125 testes JVM/UI), mas não no Redmi com Spotify + JBL. Bluetooth, segundo plano, interrupções, CPU real e escuta dependem do aparelho: Laboratório, abas **I**, **D** e **J** (roteiro em `docs/VALIDACAO_REDMI.md`).
+- **Validação física pendente:** Modo Independente, Drums e DJ Mode foram testados no computador (4839 verificações nativas, 142 testes JVM/UI), mas não no Redmi com Spotify + JBL. Bluetooth, segundo plano, interrupções, CPU real e escuta dependem do aparelho: Laboratório, abas **I**, **D** e **J** (roteiro em `docs/VALIDACAO_REDMI.md`).
 - DJ Mode: key lock (KEY) incluído e testado no computador, ainda sem medição no aparelho; sem pré-escuta em fone separado e sem MIDI/USB (ver `docs/DJ.md`).
 
 - Efeitos no áudio do Spotify dependem do modo aprovado no laboratório (ver relatório). No Modo A só funcionam efeitos aditivos. No Modo C só os efeitos da plataforma.

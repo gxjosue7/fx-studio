@@ -21,11 +21,23 @@ Organização funcional de uma controladora de dois canais (referência: Pioneer
 
 ## Biblioteca e carregamento
 
-![Biblioteca](screenshots/31-dj-biblioteca.png)
+![Biblioteca no DJ Mode](screenshots/31-dj-biblioteca.png)
 
-- **+ ARQUIVOS** e **+ PASTA** (recursiva, até 5000 faixas) usam **somente o seletor do Android**: nenhuma permissão de armazenamento ou de mídia. O acesso fica guardado (permissão persistente do documento).
+![Biblioteca fora do DJ Mode](screenshots/36-biblioteca-fora-do-dj.png)
+
+- **+ ARQUIVOS** e **+ IMPORTAR PASTA** (recursiva, até 5000 faixas) usam **somente o seletor do Android**: nenhuma permissão de armazenamento ou de mídia. O acesso fica guardado (permissão persistente do documento).
 - Formatos: os que o celular decodifica (MP3, M4A/AAC, FLAC, WAV, OGG, Opus…). Metadados (título, artista, álbum, duração) ou o nome do arquivo.
-- Busca sem acento, ordenação (Recentes, Título, Artista, BPM, Duração, Mais tocadas), **Histórico**, **Pastas**, remover, BPM ×2/÷2.
+- Busca sem acento, ordenação (Recentes, Título, Artista, BPM, Duração, Mais tocadas), **Histórico**, remover, BPM ×2/÷2.
+- **Dentro e fora do DJ Mode:** o mesmo painel aparece sobre os decks (botão BIBLIOTECA) e como a aba **Biblioteca** do app. É o mesmo controlador e o mesmo arquivo (`dj.json`): nada duplicado. Fora do DJ, A/B ou deslizar deixam a faixa pronta num deck para quando o DJ Mode abrir.
+- **Pastas:**
+  - **+ NOVA PASTA** cria uma pasta do app (só um rótulo: os arquivos não são movidos nem copiados). As pastas importadas também aparecem e podem ser renomeadas (o nome real no celular não muda).
+  - Filtro **TODOS** (pastas e depois as faixas soltas), **PASTAS** (só pastas) e **ARQUIVOS** (todas as faixas, de qualquer pasta). Toque numa pasta para abrir; **‹ VOLTAR** sai. A busca acha faixas dentro de pastas.
+  - **⋮ da faixa:** Renomear, **Mover para pasta…**, Remover. **⋮ da pasta:** Renomear, Atualizar (importada), Desfazer pasta (as faixas ficam) ou Remover pasta e faixas (importada, com confirmação).
+- **Segurar e arrastar:** segure uma faixa e arraste: uma faixa de destinos aparece no topo (SEM PASTA, cada pasta, + NOVA PASTA). Solte sobre uma delas. Arrastar nunca carrega deck.
+- **Deslizar para o deck livre:** deslize uma faixa para a **direita** (como na fila do Spotify): ela vai para o deck que **não está tocando**. O fundo mostra a cor e a letra do deck de destino enquanto desliza. Regras:
+  - um deck vazio vem primeiro; com os dois parados e carregados, vai para o que tocou há mais tempo (B no empate);
+  - **se os dois estão tocando, nada é carregado** ("DECKS OCUPADOS"): um deck ao vivo nunca é cortado;
+  - a biblioteca continua aberta para o próximo deslize; um deslize curto não faz nada; rolar a lista na vertical nunca vira deslize.
 - **Carregamento:** a faixa é decodificada **uma vez** para um cache PCM 16-bit estéreo mapeado em memória (≈ 10 MB/min a 44,1 kHz), com busca/hot cues/loops exatos na amostra. O deck **toca enquanto decodifica** ("buffering" se a agulha alcançar o fim decodificado). Na 2ª vez abre na hora. Cache de até 2 GB (as menos usadas saem; as carregadas nunca).
 - Um deck **tocando** nunca é substituído sem confirmação.
 

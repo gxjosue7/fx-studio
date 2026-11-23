@@ -15,3 +15,4 @@
 /dist/
 /entregas/*.apk
 /entregas/assinatura/
+/.kotlin/

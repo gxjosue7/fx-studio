@@ -7,11 +7,16 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.layout.boundsInRoot
 import androidx.test.core.app.ApplicationProvider
 import com.fxstudio.app.audio.AudioRuntime
 import com.fxstudio.app.audio.RuntimeState
@@ -86,6 +91,14 @@ class DjUiTest {
     private fun waitLoaded(g: AppGraph, deck: Int) {
         compose.waitUntil(10_000) { g.dj.loads.value[deck].let { it.trackId != null && !it.decoding } }
         compose.waitForIdle()
+    }
+
+    private fun shotAny(name: String) {
+        compose.waitForIdle()
+        val view = compose.activity.window.decorView
+        val bmp = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
+        view.draw(android.graphics.Canvas(bmp))
+        File(outDir, "$name.png").outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
 
     private fun shot(name: String) {
@@ -176,13 +189,144 @@ class DjUiTest {
         compose.onNodeWithTag("dj_library_panel").assertDoesNotExist()
     }
 
+    private fun swipeRowRight(index: Int = 0) {
+        compose.onAllNodesWithTag("dj_lib_row")[index].performTouchInput {
+            down(Offset(width * 0.15f, height / 2f)); moveTo(Offset(width * 0.35f, height / 2f)); moveTo(Offset(width * 0.7f, height / 2f)); up()
+        }
+        compose.waitForIdle()
+    }
+
+    @Test fun swipingATrackSendsItToTheDeckThatIsNotPlaying() {
+        val g = graph(tracks.copy(loaded = listOf(tracks.library[0].id, tracks.library[1].id)))
+        render(g)
+        waitLoaded(g, 0); waitLoaded(g, 1)
+        bridge.decks[0].playing = true
+        compose.onNodeWithTag("dj_library").performClick()
+        val first = g.dj.state.value.library.maxByOrNull { it.addedAt }!!  // "Recentes": the first row
+        swipeRowRight(0)
+        waitLoaded(g, 1)
+        assertEquals(first.id, g.dj.loads.value[1].trackId)
+        assertEquals(tracks.library[0].id, g.dj.loads.value[0].trackId)  // the playing deck is untouched
+        compose.onNodeWithTag("dj_library_panel").assertExists()  // the library stays open for the next swipe
+        compose.onNodeWithTag("dj_library_message").assertExists()
+    }
+
+    @Test fun aShortSwipeDoesNothingAndBothDecksPlayingNeverLoads() {
+        val g = graph(tracks.copy(loaded = listOf(tracks.library[0].id, tracks.library[1].id)))
+        render(g)
+        waitLoaded(g, 0); waitLoaded(g, 1)
+        compose.onNodeWithTag("dj_library").performClick()
+        compose.onAllNodesWithTag("dj_lib_row")[0].performTouchInput { down(Offset(10f, height / 2f)); moveTo(Offset(60f, height / 2f)); up() }
+        compose.waitForIdle()
+        assertEquals(tracks.library[1].id, g.dj.loads.value[1].trackId)
+        assertEquals(tracks.library[0].id, g.dj.loads.value[0].trackId)
+        bridge.decks[0].playing = true; bridge.decks[1].playing = true
+        swipeRowRight(0)
+        assertEquals(tracks.library[1].id, g.dj.loads.value[1].trackId)
+        assertEquals(tracks.library[0].id, g.dj.loads.value[0].trackId)
+        compose.onNodeWithTag("dj_library_message").assertExists()
+    }
+
+    @Test fun verticalScrollingOnRowsIsNotAnAccidentalSwipe() {
+        val many = DjState(library = List(40) { i ->
+            val uri = "content://docs/t$i.mp3"
+            DjTrackEntry(DjLibrary.idFor(uri), uri, "Faixa $i", "Artista", "", 180_000L, addedAt = i.toLong())
+        })
+        val g = graph(many)
+        render(g)
+        compose.onNodeWithTag("dj_library").performClick()
+        compose.onAllNodesWithTag("dj_lib_row")[0].performTouchInput { down(center); moveBy(Offset(12f, -150f)); moveBy(Offset(30f, -150f)); up() }
+        compose.waitForIdle()
+        assertTrue(g.dj.loads.value.all { it.trackId == null })
+    }
+
+    @Test fun foldersCanBeCreatedNamedFilledAndFiltered() {
+        val g = graph(tracks)
+        render(g)
+        compose.onNodeWithTag("dj_library").performClick()
+        compose.onNodeWithTag("dj_new_folder").performClick()
+        compose.onNodeWithTag("dj_name_field").performTextInput("Funk 150")
+        compose.onNodeWithTag("dj_name_ok").performClick()
+        compose.waitForIdle()
+        assertEquals("Funk 150", g.dj.state.value.collections.single().name)
+        // file the first track through its menu
+        compose.onAllNodesWithTag("dj_track_menu")[0].performClick()
+        compose.onNodeWithTag("dj_track_move").performClick()
+        compose.onAllNodesWithText("Funk 150").onLast().performClick()  // the dialog (the list behind shows the folder too)
+        compose.waitForIdle()
+        val key = g.dj.state.value.collections.single().id
+        assertEquals(key, DjLibrary.collectionOf(g.dj.state.value.library.maxByOrNull { it.addedAt }!!))
+        // TODOS: the folder first, then the two loose tracks
+        assertEquals(1, compose.onAllNodesWithTag("dj_folder_row").fetchSemanticsNodes().size)
+        assertEquals(2, compose.onAllNodesWithTag("dj_lib_row").fetchSemanticsNodes().size)
+        compose.onNodeWithTag("dj_filter_folders").performClick()
+        assertEquals(0, compose.onAllNodesWithTag("dj_lib_row").fetchSemanticsNodes().size)
+        compose.onNodeWithTag("dj_filter_files").performClick()
+        assertEquals(0, compose.onAllNodesWithTag("dj_folder_row").fetchSemanticsNodes().size)
+        assertEquals(3, compose.onAllNodesWithTag("dj_lib_row").fetchSemanticsNodes().size)
+        // open the folder
+        compose.onNodeWithTag("dj_filter_all").performClick()
+        compose.onNodeWithTag("dj_folder_row").performClick()
+        assertEquals(1, compose.onAllNodesWithTag("dj_lib_row").fetchSemanticsNodes().size)
+        compose.onNodeWithTag("dj_folder_back").performClick()
+        assertEquals(1, compose.onAllNodesWithTag("dj_folder_row").fetchSemanticsNodes().size)
+        // rename the folder and a track
+        compose.onNodeWithTag("dj_folder_menu").performClick()
+        compose.onNodeWithTag("dj_folder_rename").performClick()
+        compose.onNodeWithTag("dj_name_field").performTextReplacement("Mandelão")
+        compose.onNodeWithTag("dj_name_ok").performClick()
+        compose.waitForIdle()
+        assertEquals("Mandelão", g.dj.state.value.collections.single().name)
+        compose.onAllNodesWithTag("dj_track_menu")[0].performClick()
+        compose.onNodeWithTag("dj_track_rename").performClick()
+        compose.onNodeWithTag("dj_name_field").performTextReplacement("Nome novo")
+        compose.onNodeWithTag("dj_name_ok").performClick()
+        compose.waitForIdle()
+        assertTrue(g.dj.state.value.library.any { it.title == "Nome novo" })
+    }
+
+    @Test fun pressAndDragATrackOntoAFolder() {
+        val g = graph(tracks)
+        val key = g.dj.createFolder("Sets")!!
+        render(g)
+        compose.onNodeWithTag("dj_library").performClick()
+        val track = g.dj.state.value.library.maxByOrNull { it.addedAt }!!
+        compose.onAllNodesWithTag("dj_lib_row")[0].performTouchInput { down(Offset(width * 0.3f, height / 2f)) }
+        compose.mainClock.advanceTimeBy(900)  // long press
+        compose.onAllNodesWithTag("dj_lib_row")[0].performTouchInput { moveBy(Offset(0f, 4f)) }
+        compose.waitForIdle()
+        compose.onNodeWithTag("dj_drop_strip").assertExists()
+        val target = compose.onNodeWithTag("dj_drop_$key").fetchSemanticsNode().boundsInRoot
+        val rowTop = compose.onAllNodesWithTag("dj_lib_row")[0].fetchSemanticsNode().boundsInRoot.topLeft
+        compose.onAllNodesWithTag("dj_lib_row")[0].performTouchInput { moveTo(target.center - rowTop) }
+        compose.waitForIdle()
+        compose.onAllNodesWithTag("dj_lib_row")[0].performTouchInput { up() }
+        compose.waitForIdle()
+        assertEquals(key, DjLibrary.collectionOf(g.dj.entry(track.id)!!))
+        compose.onNodeWithTag("dj_drop_strip").assertDoesNotExist()
+        assertTrue(g.dj.loads.value.all { it.trackId == null })  // dragging never loads a deck
+    }
+
+    @Test fun theLibraryAlsoLivesOutsideTheDjMode() {
+        val g = graph(tracks)
+        render(g, MutableStateFlow(Tab.LIBRARY))
+        compose.onNodeWithTag("library_screen").assertExists()
+        compose.onNodeWithTag("dj_library_panel").assertExists()
+        compose.onNodeWithTag("dj_library_close").assertDoesNotExist()
+        assertEquals(3, compose.onAllNodesWithTag("dj_lib_row").fetchSemanticsNodes().size)
+        swipeRowRight(0)  // same controller: the swipe fills a free deck
+        waitLoaded(g, 0)
+        assertEquals(tracks.library.maxByOrNull { it.addedAt }!!.id, g.dj.loads.value[0].trackId)
+        shotAny("33-biblioteca-fora-do-dj")
+    }
+
     @Test fun touchesOnTheLibraryPanelNeverReachTheDecks() {
         val g = graph(tracks.copy(loaded = listOf(tracks.library[0].id, tracks.library[1].id)))
         engineRunning()
         render(g)
         waitLoaded(g, 0); waitLoaded(g, 1)
         compose.onNodeWithTag("dj_library").performClick()
-        compose.onNodeWithText("PASTAS (0)").performClick()  // mostly empty panel: nothing of its own under the pads
+        compose.onNodeWithTag("dj_filter_folders").performClick()  // mostly empty panel: nothing of its own under the pads
         compose.waitForIdle()
         bridge.commands.clear()
         compose.onNodeWithTag("dj_pad_0_0").performTouchInput { down(center); up() }

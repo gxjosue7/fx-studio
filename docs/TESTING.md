@@ -3,7 +3,7 @@
 | Camada | Onde roda | Status | Resultado |
 |---|---|---|---|
 | Suíte DSP C++ (`native-tests/`): 60 efeitos, pads, 45 instrumentos, Drum Machine, Drum FX, disparos involuntários, DJ engine, análise de BPM, sync/quantize, sampler, gravação, key lock, autoteste | Host Linux x86-64 | ✅ executada | **4839 verificações, 0 falhas** |
-| Testes JVM/Robolectric de estado/presets/regras/Drums/DJ/Lab + telas (`app/src/test`) | JVM | ✅ executados | **125/125 aprovados** |
+| Testes JVM/Robolectric de estado/presets/regras/Drums/DJ (biblioteca, pastas, gestos)/Lab + telas (`app/src/test`) | JVM | ✅ executados | **142/142 aprovados** |
 | Renderização da UI com Robolectric (gráficos nativos), incluindo gestos | JVM | ✅ executados | telas renderizadas em `app/build/screenshots/` |
 | Compilação dos APKs debug e release (NDK, 3 ABIs) | Gradle | ✅ | gerados e verificados (assinatura, versão, funções JNI do DJ) |
 | Testes instrumentados (`app/src/androidTest`) | **Aparelho** | ⏳ pendente | compilam; precisam do Redmi via USB |
