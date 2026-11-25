@@ -1,11 +1,12 @@
-# Entregas — FX Studio 1.4.1 (FX pads escolhidos por deck) · base 1.4.0
+# Entregas — FX Studio 1.5.0 (DJ FX: pads PERF e SFX)
 
 | Arquivo | Bytes | SHA-256 |
 |---|---|---|
-| FX-Studio-debug.apk | 72048827 | 28e97ed11556a6805e4385e7a9f06c61b9fedacf7052369dbb41d39c802fa88a |
-| FX-Studio-release.apk | 9833435 | 0e202abaf18bc7be25898a1d5f63725b0c88ee6a1fbcea21c1f46bb23e50781b |
+| FX-Studio-debug.apk | 72589499 | bdc1c931fdfb576c98d8abb496d722392312d55e0fa21a01c90efc5efe872c59 |
+| FX-Studio-release.apk | 10186040 | b5dd44d638840863aff5939e31cea47fceaf345cc6832feffed73bf549d8a568 |
 
-- Versão 1.4.1 (versionCode 7), branch main.
+- Versão 1.5.0 (versionCode 8), branch main.
+- **Novo na 1.5.0:** modo de pads **PERF** (28 efeitos de performance por deck: brakes, backspin, spinback, rewind, pitch drop, echo out, gate, sweeps…) e **SFX** (16 pads de sons por cima da música — 74 sons sintetizados pelo app em bancos FUNK SUBMUNDO, MANDELÃO, FUNK 150, FUNK RAVE, TRANSITIONS, DJ SIGNATURE FX, SIRENS & IMPACTS, PERSONAL SOUNDS; importação). Painéis SOUND FX e PERFORMANCE em FX · SAMPLER. Detalhes em `docs/DJ_FX.md`. Testado no computador (5036 verificações nativas, 171 testes JVM); não validado no aparelho.
 - **Novo na 1.4.1:** os 8 FX pads de cada deck podem ter qualquer um dos 74 efeitos, escolhidos separadamente para A e B: **SHIFT + pad FX** abre a lista ("Restaurar os 8 padrões deste deck" volta ao original). A escolha fica salva. No MIDI, a função **FX PAD 1–8** de cada deck (LEARN) toca o efeito daquele pad. Testado no computador; não validado no aparelho. Pacote com.fxstudio.app · minSdk 29 · targetSdk 36 · ABIs arm64-v8a, armeabi-v7a, x86_64.
 
 ## ⚠ Assinatura (leia antes de instalar)
