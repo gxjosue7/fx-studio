@@ -3,22 +3,18 @@
 | Arquivo | Bytes | SHA-256 |
 |---|---|---|
 | FX-Studio-debug.apk | 72048827 | 28e97ed11556a6805e4385e7a9f06c61b9fedacf7052369dbb41d39c802fa88a |
-| FX-Studio-release-unsigned.apk | 9817400 | a459ec60eed82ae62b27da532039e14d03a83b70639cffe2a7b6aa652c5a6d2f |
+| FX-Studio-release.apk | 9833435 | 0e202abaf18bc7be25898a1d5f63725b0c88ee6a1fbcea21c1f46bb23e50781b |
 
 - Versão 1.4.1 (versionCode 7), branch main.
 - **Novo na 1.4.1:** os 8 FX pads de cada deck podem ter qualquer um dos 74 efeitos, escolhidos separadamente para A e B: **SHIFT + pad FX** abre a lista ("Restaurar os 8 padrões deste deck" volta ao original). A escolha fica salva. No MIDI, a função **FX PAD 1–8** de cada deck (LEARN) toca o efeito daquele pad. Testado no computador; não validado no aparelho. Pacote com.fxstudio.app · minSdk 29 · targetSdk 36 · ABIs arm64-v8a, armeabi-v7a, x86_64.
 
 ## ⚠ Assinatura (leia antes de instalar)
 
-A keystore de release do projeto (**CN=FX Studio**, em `entregas/assinatura/`, que nunca é versionada) **não estava disponível no ambiente desta sessão**. Para não trocar a chave do app, **não foi criada outra**:
+Os dois APKs são **assinados e instaláveis**, com a mesma chave: a chave debug deste ambiente (`CN=Android Debug`, certificado SHA-256 `19a97603d7f83b1897a4f074b99e27328f6e1775d989bdf94e4c176518d23649`). A keystore original do projeto (**CN=FX Studio**) não existe neste ambiente nem no Git.
 
-- **FX-Studio-release-unsigned.apk** — release com R8 + shrinkResources, **sem assinatura** (não instala assim). Assine com a chave original para instalar **por cima da 1.3.0 sem perder dados**:
-  ```bash
-  apksigner sign --ks entregas/assinatura/<sua-keystore> --out FX-Studio-release.apk FX-Studio-release-unsigned.apk
-  ```
-  (ou rode `./gradlew assembleRelease` com o `keystore.properties` na raiz: o build assina sozinho).
-- **FX-Studio-debug.apk** — instalável já, assinado com a chave debug **deste ambiente** (`CN=Android Debug`, SHA-256 do certificado `19a97603d7f83b1897a4f074b99e27328f6e1775d989bdf94e4c176518d23649`). Como a assinatura é diferente da instalada, o Android pede para **desinstalar a versão anterior** (isso apaga biblioteca do DJ, presets e kits salvos no app).
-- O APK release 1.3.0 assinado continua no histórico do Git (commit a2a58bc).
+- **FX-Studio-release.apk** — recomendado (R8, ~9,8 MB).
+- **FX-Studio-debug.apk** — depuração (~72 MB).
+- Se o celular tem uma versão assinada com a chave antiga (1.3.0 ou anterior), o Android **não instala por cima**: desinstale o FX Studio antes. Isso apaga a biblioteca do DJ, presets e kits salvos no app. Depois disso, as próximas versões assinadas com esta mesma chave instalam por cima.
 
 ## Novo na 1.4.0
 

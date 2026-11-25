@@ -14,7 +14,7 @@ A aba **Estúdio** (1.4) tem a **biblioteca de sons** (11 packs originais gerado
 
 | Arquivo | Uso |
 |---|---|
-| `entregas/FX-Studio-release-unsigned.apk` | 1.4.0 otimizada (R8), **sem assinatura**: assine com a chave do projeto (CN=FX Studio) para instalar por cima da 1.3.0. |
+| `entregas/FX-Studio-release.apk` | Versão otimizada (R8), assinada e instalável. **Recomendada.** |
 | `entregas/FX-Studio-debug.apk` | 1.4.0 de depuração, instalável já (chave debug do ambiente: exige desinstalar a versão anterior). |
 
 Detalhes e SHA-256 em [`entregas/LEIA-ME.md`](entregas/LEIA-ME.md).
