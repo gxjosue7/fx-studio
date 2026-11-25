@@ -8,6 +8,7 @@ App Android (Kotlin + Jetpack Compose + C++/Oboe + JNI). Repositório: https://g
 - **Nunca versionar** `entregas/assinatura/` nem `keystore.properties` (já no .gitignore). Não alterar a chave de assinatura (CN=FX Studio): as releases precisam instalar por cima das anteriores.
 - Commits terminam com as linhas de coautoria/sessão que o ambiente indicar; sem identificadores de modelo no código ou nos commits.
 - Nunca afirmar validação física que não ocorreu: separar **automático (computador)** de **físico (Redmi Note 13 4G + JBL/Spotify)**.
+- Versão PC na mesma pasta `entregas/`, nome + "pc" (`FX-Studio-pc.msi`, `FX-Studio-pc-portatil.zip`), gerada pelo workflow do Windows com bytes/SHA-256 no LEIA-ME.
 - Entregar sempre os APKs (release e debug) em `entregas/` + `LEIA-ME.md` com bytes e SHA-256 (o usuário já ficou chateado quando não vieram).
 - Sem conteúdo protegido de terceiros no repositório (sons, músicas): só conteúdo original ou com licença.
 
