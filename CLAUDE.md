@@ -11,13 +11,14 @@ App Android (Kotlin + Jetpack Compose + C++/Oboe + JNI). Repositório: https://g
 - Entregar sempre os APKs (release e debug) em `entregas/` + `LEIA-ME.md` com bytes e SHA-256 (o usuário já ficou chateado quando não vieram).
 - Sem conteúdo protegido de terceiros no repositório (sons, músicas): só conteúdo original ou com licença.
 
-## Estado (versão 1.5.1)
+## Estado (versão 1.5.2)
 - **Modo Independente** (FX Pads, Drum Pads, Drum Machine, kits), **Processar** (rack de 60 efeitos), **Presets**, **Direto**, **Validação** (Laboratório I, D, A, B, C, J).
 - **DJ Mode** (aba DJ, paisagem, tela cheia): 2 decks, BPM/grade automáticos, SYNC, QUANTIZE, ROLL/REV com slip, efeitos por deck e master, sampler (DrumEngine), gravação WAV, **key lock (WSOLA próprio)**, scratch com anti-alias.
 - **1.4.0**: pré-escuta (PFL por canal, SPLIT L/R, USB 4 canais), MIDI (USB/BLE, LEARN, soft takeover), tom Camelot + pré-análise da biblioteca (pausa com deck tocando), aba **Estúdio** (SONS: 11 packs originais gerados pelo app; REMIX: 4 stems por DSP, MUTE/SOLO, FX por stem, tempo + key lock, troca de bateria), DJ › LOOPS (4 loops no relógio do deck), Validação › J › Autoteste 1.4.
 - **1.4.1**: FX pads configuráveis por deck (SHIFT + pad FX; `DjState.quickFx`; MIDI FX_PAD).
 - **1.5.0**: DJ FX e Sound FX (`docs/DJ_FX.md`): pads **PERF** (28 efeitos: brakes, spins, rewinds, pitch, echo out, gate, sweeps; `DjPerformance`, `DjEngine::motionStep`, comando `kPerf`) e **SFX** (sampler de 16 pads `SfxPlayer`, 74 sons sintetizados `SfxFactory`, bancos `SfxController`/`sfx.json`), painéis SOUND FX e PERFORMANCE, MIDI.
 - **1.5.1**: Remix corrigido — separação automática ao abrir a faixa, canais Vocal/Bateria/Baixo bloqueados com aviso até os stems ficarem prontos, separador HPSS em dois estágios + planura espectral (voz removida 0,6 → 5,3 dB no teste realista); stems em pasta `v2`. Ver `docs/REMIX.md`.
+- **1.5.2**: corrige o fechamento ao abrir (NPE no `AppGraph`: lambda lia `status` declarado depois; `sfx.pushAll()` agora roda no `init`). Lição: no `AppGraph`, propriedade lida por lambda chamada na construção tem de ser declarada ANTES; teste `startupLoadsTheSoundFxBankWithoutCrashing`.
 - **Assinatura**: a keystore CN=FX Studio não existe no ambiente nem no Git. Desde 1.4.1 a release é assinada com a chave debug do ambiente (fallback do build.gradle quando falta `keystore.properties`), certificado SHA-256 19a97603…: NUNCA entregar APK sem assinatura. Criar chave nova foi bloqueado (regra de não trocar a chave).
 - **Biblioteca** dentro do DJ Mode e na aba **Biblioteca**: pastas próprias, renomear, mover (menu ou segurar+arrastar), filtro TODOS/PASTAS/ARQUIVOS, deslizar para a direita = carregar no deck que não está tocando.
 

@@ -168,6 +168,10 @@ class AppGraph(
     previewOverride: com.fxstudio.app.studio.SoundPreview? = null,
 ) {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    // Declared first: lambdas handed to the controllers below read it (a property declared later is still null
+    // while the constructor runs — the 1.5.0/1.5.1 startup crash).
+    private val _status = MutableStateFlow(EngineStatus())
+    val status: StateFlow<EngineStatus> = _status.asStateFlow()
     val nativeOk = NativeEngine.load()
     val catalog: Catalog = catalogOverride ?: if (nativeOk) Catalog.parse(NativeEngine.nativeCatalog()) else Catalog(1, emptyList())
     val padCatalog: PadCatalog = padsOverride ?: if (nativeOk) PadCatalog.parse(NativeEngine.nativePadCatalog()) else PadCatalog.EMPTY
@@ -230,7 +234,7 @@ class AppGraph(
     /** DJ Sound FX bank (16 pads over the music), saved in sfx.json. */
     private val sfxFile = File(app.filesDir, "sfx.json")
     val sfx = com.fxstudio.app.studio.SfxController(studioBridge, sounds, com.fxstudio.app.studio.SfxController.load(sfxFile),
-        { s -> scope.launch(Dispatchers.IO) { com.fxstudio.app.studio.SfxController.save(sfxFile, s) } }, scope).also { it.pushAll() }
+        { s -> scope.launch(Dispatchers.IO) { com.fxstudio.app.studio.SfxController.save(sfxFile, s) } }, scope)
     val remix = com.fxstudio.app.studio.RemixController(studioBridge, djBridge, dj, File(app.filesDir, "stems"), RecordingExport.dir(app), scope,
         drums = object : com.fxstudio.app.studio.RemixDrums {
             override fun patterns() = drums.state.value.patterns.map { it.id to it.name }
@@ -265,8 +269,6 @@ class AppGraph(
         djLab = com.fxstudio.app.validation.DjLab(app, dj, djRecorder, drums, focusHeld = { djFocus.held }, uiVisible = { uiVisible },
             status = { _status.value }, startEngine = { requestDjEngine() }, routeLabel = { routes.route.value.label }))
 
-    private val _status = MutableStateFlow(EngineStatus())
-    val status: StateFlow<EngineStatus> = _status.asStateFlow()
     private val _slots = MutableStateFlow(IntArray(catalog.effects.size))
     val slotStates: StateFlow<IntArray> = _slots.asStateFlow()
     private val padCount = padCatalog.firstSourcePad + padCatalog.sources.size
@@ -284,6 +286,7 @@ class AppGraph(
     private var warmUp: Job? = null
 
     init {
+        sfx.pushAll()  // only now: every property of the graph is initialised
         if (nativeOk && drumCatalog.limits.sampleSlots > 0) scope.launch(Dispatchers.IO) { drums.loadStoredSamples() }
         // PLAY pressed while the DJ engine was starting is delivered once the stream runs.
         scope.launch {

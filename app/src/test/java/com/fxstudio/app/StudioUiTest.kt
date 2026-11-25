@@ -231,4 +231,20 @@ class DjNewPanelsUiTest {
         assertTrue(g.dj.state.value.perfLatch)
         shot("44_dj_performance")
     }
+
+    /**
+     * Regression (1.5.0/1.5.1 crash on the phone): with the real Sound FX catalog the bank's sounds are
+     * rendered while the AppGraph is being built; a lambda read a property declared further down (null).
+     */
+    @Test fun startupLoadsTheSoundFxBankWithoutCrashing() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        File(app.filesDir, "sfx.json").delete()
+        val bank = com.fxstudio.app.studio.SfxFactoryBanks.all.first()
+        studio.sfxCatalogText = bank.pads.mapNotNull { it.sound?.removePrefix("sfx_") }.joinToString("\n") { "$it|$it|funk|0" }
+        val g = AppGraph(app, loadCatalog(), loadPads(), loadDrums(), drumBridgeOverride = FakeDrumBridge(), djBridgeOverride = dj,
+            djDecoderOverride = FakeDecoder(), djLibraryOverride = FakeLibrary(), studioBridgeOverride = studio)
+        pumpUntil { studio.sfxLoads.count { it.value > 0 } == 16 }
+        assertEquals("all 16 pads of ${bank.name} loaded at startup", 16, studio.sfxLoads.count { it.value > 0 })
+        assertEquals(bank.id, g.sfx.state.value.current)
+    }
 }
