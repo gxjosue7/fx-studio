@@ -65,6 +65,7 @@ tasks.test {
     systemProperty("fxstudio.library", file(lib).absolutePath)
     environment("FXSTUDIO_NULL_AUDIO", "1")
     systemProperty("java.awt.headless", "true")
+    testLogging { events("failed"); exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL; showStandardStreams = false }
 }
 
 compose.desktop {

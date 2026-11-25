@@ -46,7 +46,10 @@ internal fun moveReplacing(from: File, to: File): Boolean {
     // Windows: a file still memory-mapped (the DJ track cache right after decoding) cannot be renamed,
     // but it can be read: copy it and leave the old one for the cache cleanup.
     return runCatching {
-        java.nio.file.Files.copy(from.toPath(), to.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+        // plain streams: Files.copy uses CopyFileEx, which Windows refuses while the file is open for writing
+        val tmp = File(to.parentFile, to.name + ".copy")
+        from.inputStream().use { i -> tmp.outputStream().use { o -> i.copyTo(o, 1 shl 20) } }
+        if (!tmp.renameTo(to)) { to.delete(); check(tmp.renameTo(to)) }
         from.delete()
         true
     }.getOrDefault(false)
