@@ -414,3 +414,146 @@ FX_JNI(void, nativeDjState)(JNIEnv* env, jobject, jint deck, jdoubleArray out) {
     const jsize n = std::min<jsize>(env->GetArrayLength(out), 22);
     env->SetDoubleArrayRegion(out, 0, n, tmp);
 }
+
+// ================================================================ Studio: sound packs, loops, stems, remix
+#include "../dsp/SoundFactory.h"
+#include "../dsp/StudioIo.h"
+
+namespace {
+std::atomic<float> gStemProgress{0.0f};
+std::atomic<bool> gStemCancel{false};
+}
+
+FX_JNI(jfloatArray, nativeSoundRender)(JNIEnv* env, jobject, jint genre, jint type, jfloat bpm, jint bars, jint root, jboolean minor,
+                                        jint variant, jint seed, jfloat sampleRate) {
+    fx::SoundRecipe r;
+    r.genre = (fx::SoundGenre)std::max(0, std::min((int)fx::SoundGenre::Count - 1, (int)genre));
+    r.type = (fx::SoundType)std::max(0, std::min((int)fx::SoundType::Count - 1, (int)type));
+    r.bpm = bpm;
+    r.bars = bars;
+    r.root = ((root % 12) + 12) % 12;
+    r.minor = minor;
+    r.variant = variant;
+    r.seed = (uint32_t)seed;
+    std::vector<float> out;
+    const int frames = fx::renderSound(r, sampleRate > 8000.0f ? sampleRate : 48000.0f, out);
+    jfloatArray a = env->NewFloatArray((jsize)(frames * 2));
+    if (a) env->SetFloatArrayRegion(a, 0, (jsize)(frames * 2), out.data());
+    return a;
+}
+
+FX_JNI(jfloat, nativeSoundGenreBpm)(JNIEnv*, jobject, jint genre) { return fx::soundGenreBpm((fx::SoundGenre)genre); }
+
+FX_JNI(jboolean, nativeWavWrite)(JNIEnv* env, jobject, jstring path, jfloatArray data, jint channels, jint sampleRate) {
+    const char* p = env->GetStringUTFChars(path, nullptr);
+    const jsize n = env->GetArrayLength(data);
+    std::vector<float> v((size_t)n);
+    env->GetFloatArrayRegion(data, 0, n, v.data());
+    const bool ok = fx::writeWavFloat(p, v.data(), n / std::max(1, (int)channels), channels, sampleRate);
+    env->ReleaseStringUTFChars(path, p);
+    return ok ? JNI_TRUE : JNI_FALSE;
+}
+
+// loops of the DJ Mode (slot 0..3)
+FX_JNI(void, nativeLoopSet)(JNIEnv* env, jobject, jint slot, jfloatArray data, jint frames, jfloat sampleRate, jfloat beats) {
+    auto& lp = FxEngine::instance().dj().loops();
+    if (!data) { lp.setLoop(slot, nullptr); return; }
+    const jsize n = env->GetArrayLength(data);
+    if (n < frames * 2) return;
+    std::vector<float> v((size_t)n);
+    env->GetFloatArrayRegion(data, 0, n, v.data());
+    lp.setLoop(slot, fx::LoopPlayer::makeLoop(v.data(), frames, sampleRate, beats));
+}
+FX_JNI(void, nativeLoopPlay)(JNIEnv*, jobject, jint slot, jint quant) { FxEngine::instance().dj().loops().play(slot, quant); }
+FX_JNI(void, nativeLoopStop)(JNIEnv*, jobject, jint slot, jboolean atEnd) { FxEngine::instance().dj().loops().stop(slot, atEnd); }
+FX_JNI(void, nativeLoopGain)(JNIEnv*, jobject, jint slot, jfloat db) { FxEngine::instance().dj().loops().setGainDb(slot, db); }
+FX_JNI(void, nativeLoopKeyLock)(JNIEnv*, jobject, jint slot, jboolean on) { FxEngine::instance().dj().loops().setKeyLock(slot, on); }
+FX_JNI(void, nativeLoopState)(JNIEnv* env, jobject, jfloatArray out) {
+    float tmp[fx::LoopPlayer::kSlots * 3];
+    for (int s = 0; s < fx::LoopPlayer::kSlots; ++s) {
+        const auto st = FxEngine::instance().dj().loops().state(s);
+        tmp[s * 3] = (float)((st.loaded ? 1 : 0) | (st.playing ? 2 : 0) | (st.waiting ? 4 : 0));
+        tmp[s * 3 + 1] = st.phase;
+        tmp[s * 3 + 2] = st.beats;
+    }
+    env->SetFloatArrayRegion(out, 0, std::min<jsize>(env->GetArrayLength(out), fx::LoopPlayer::kSlots * 3), tmp);
+}
+
+// stems
+FX_JNI(jboolean, nativeStemSeparate)(JNIEnv* env, jobject, jlong mix, jobjectArray paths) {
+    if (env->GetArrayLength(paths) != 4) return JNI_FALSE;
+    std::string ps[4];
+    const char* pp[4];
+    for (int k = 0; k < 4; ++k) {
+        auto js = (jstring)env->GetObjectArrayElement(paths, k);
+        const char* c = env->GetStringUTFChars(js, nullptr);
+        ps[k] = c;
+        env->ReleaseStringUTFChars(js, c);
+        pp[k] = ps[k].c_str();
+    }
+    gStemCancel.store(false);
+    gStemProgress.store(0.0f);
+    return fx::separateToFiles(reinterpret_cast<fx::DjTrack*>(mix), pp, &gStemProgress, &gStemCancel) ? JNI_TRUE : JNI_FALSE;
+}
+FX_JNI(jfloat, nativeStemProgress)(JNIEnv*, jobject) { return gStemProgress.load(); }
+FX_JNI(void, nativeStemCancel)(JNIEnv*, jobject) { gStemCancel.store(true); }
+FX_JNI(jboolean, nativeTrackToWav)(JNIEnv* env, jobject, jlong handle, jstring path) {
+    auto* t = reinterpret_cast<fx::DjTrack*>(handle);
+    if (!t) return JNI_FALSE;
+    const char* p = env->GetStringUTFChars(path, nullptr);
+    const bool ok = fx::writeWav16(p, t->pcm(), t->available(), 2, (int)t->sampleRate());
+    env->ReleaseStringUTFChars(path, p);
+    return ok ? JNI_TRUE : JNI_FALSE;
+}
+FX_JNI(jboolean, nativeStemMixToWav)(JNIEnv* env, jobject, jlongArray stems, jfloatArray gains, jstring path) {
+    jlong h[4] = {};
+    float g[4] = {};
+    if (env->GetArrayLength(stems) != 4 || env->GetArrayLength(gains) != 4) return JNI_FALSE;
+    env->GetLongArrayRegion(stems, 0, 4, h);
+    env->GetFloatArrayRegion(gains, 0, 4, g);
+    fx::DjTrack* t[4];
+    for (int k = 0; k < 4; ++k) t[k] = reinterpret_cast<fx::DjTrack*>(h[k]);
+    const char* p = env->GetStringUTFChars(path, nullptr);
+    const bool ok = fx::mixStemsToWav(p, t, g);
+    env->ReleaseStringUTFChars(path, p);
+    return ok ? JNI_TRUE : JNI_FALSE;
+}
+
+// remix player
+FX_JNI(void, nativeRemixLoad)(JNIEnv* env, jobject, jlong mix, jlongArray stems) {
+    fx::DjTrack* t[4] = {};
+    if (stems && env->GetArrayLength(stems) == 4) {
+        jlong h[4];
+        env->GetLongArrayRegion(stems, 0, 4, h);
+        for (int k = 0; k < 4; ++k) t[k] = reinterpret_cast<fx::DjTrack*>(h[k]);
+    }
+    FxEngine::instance().remix().load(reinterpret_cast<fx::DjTrack*>(mix), t);
+}
+// id: 0 gain dB, 1 mute, 2 solo, 3 fx enabled, 4 fx mix | global (stem ignored): 10 target BPM, 11 key lock, 12 volume dB,
+// 13 grid BPM (value) + first beat (value2), 14 drum replacement
+FX_JNI(void, nativeRemixSet)(JNIEnv*, jobject, jint id, jint stem, jfloat v, jdouble v2) {
+    auto& r = FxEngine::instance().remix();
+    switch (id) {
+        case 0: r.setStemGain(stem, v); break;
+        case 1: r.setMute(stem, v > 0.5f); break;
+        case 2: r.setSolo(stem, v > 0.5f); break;
+        case 3: r.setFxEnabled(stem, v > 0.5f); break;
+        case 4: r.setFxMix(stem, v); break;
+        case 10: r.setTargetBpm(v); break;
+        case 11: r.setKeyLock(v > 0.5f); break;
+        case 12: r.setVolumeDb(v); break;
+        case 13: r.setGrid(v, v2); break;
+        case 14: FxEngine::instance().setStudioDrums(v > 0.5f); break;
+        default: break;
+    }
+}
+FX_JNI(jboolean, nativeRemixSetFx)(JNIEnv*, jobject, jint stem, jint effect) { return FxEngine::instance().remix().setFx(stem, effect) ? JNI_TRUE : JNI_FALSE; }
+FX_JNI(void, nativeRemixFxParam)(JNIEnv*, jobject, jint stem, jint p, jfloat v) { FxEngine::instance().remix().setFxParam(stem, p, v); }
+FX_JNI(void, nativeRemixPlay)(JNIEnv*, jobject, jboolean on) { FxEngine::instance().remix().play(on); }
+FX_JNI(void, nativeRemixSeek)(JNIEnv*, jobject, jdouble s) { FxEngine::instance().remix().seek(s); }
+FX_JNI(void, nativeRemixCollect)(JNIEnv*, jobject) { FxEngine::instance().remix().collect(); }
+FX_JNI(void, nativeRemixState)(JNIEnv* env, jobject, jdoubleArray out) {
+    const auto s = FxEngine::instance().remix().state();
+    double tmp[6] = {(double)((s.loaded ? 1 : 0) | (s.stems ? 2 : 0) | (s.playing ? 4 : 0)), s.position, s.length, s.rate, s.peak, 0.0};
+    env->SetDoubleArrayRegion(out, 0, std::min<jsize>(env->GetArrayLength(out), 6), tmp);
+}

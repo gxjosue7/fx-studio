@@ -10,6 +10,7 @@ object NativeEngine {
     const val SOURCE_MIC = 2
     const val SOURCE_PADS = 3       // Independent Mode: FX Studio's own sources, no input/capture
     const val SOURCE_DJ = 4         // DJ Mode: two decks + DJ mixer
+    const val SOURCE_STUDIO = 5     // Remix Studio: 4 stems (+ drum machine on the remix clock)
 
     const val TEST_GROOVE = 0
     const val TEST_PINK = 1
@@ -114,6 +115,29 @@ object NativeEngine {
     external fun nativeDjState(deck: Int, out: DoubleArray)
     external fun nativeDjAnalyze(handle: Long, out: DoubleArray): Boolean
     external fun nativeDjSetSamplerGain(db: Float)
+    // ---- Studio: sound packs, DJ loops, stems, remix ----
+    external fun nativeSoundRender(genre: Int, type: Int, bpm: Float, bars: Int, root: Int, minor: Boolean, variant: Int, seed: Int, sampleRate: Float): FloatArray
+    external fun nativeSoundGenreBpm(genre: Int): Float
+    external fun nativeWavWrite(path: String, data: FloatArray, channels: Int, sampleRate: Int): Boolean
+    external fun nativeLoopSet(slot: Int, data: FloatArray?, frames: Int, sampleRate: Float, beats: Float)
+    external fun nativeLoopPlay(slot: Int, quant: Int)
+    external fun nativeLoopStop(slot: Int, atEnd: Boolean)
+    external fun nativeLoopGain(slot: Int, db: Float)
+    external fun nativeLoopKeyLock(slot: Int, on: Boolean)
+    external fun nativeLoopState(out: FloatArray)
+    external fun nativeStemSeparate(mix: Long, paths: Array<String>): Boolean
+    external fun nativeStemProgress(): Float
+    external fun nativeStemCancel()
+    external fun nativeTrackToWav(handle: Long, path: String): Boolean
+    external fun nativeStemMixToWav(stems: LongArray, gains: FloatArray, path: String): Boolean
+    external fun nativeRemixLoad(mix: Long, stems: LongArray?)
+    external fun nativeRemixSet(id: Int, stem: Int, value: Float, value2: Double)
+    external fun nativeRemixSetFx(stem: Int, effect: Int): Boolean
+    external fun nativeRemixFxParam(stem: Int, param: Int, value: Float)
+    external fun nativeRemixPlay(on: Boolean)
+    external fun nativeRemixSeek(seconds: Double)
+    external fun nativeRemixCollect()
+    external fun nativeRemixState(out: DoubleArray)
     /** Output device (0 = default) and channel count (2/4) for the stream; reopens a running stream. */
     external fun nativeSetOutputRoute(deviceId: Int, channels: Int)
     external fun nativeDjSelfTest(tmpDir: String, out: DoubleArray): String

@@ -164,6 +164,8 @@ class AppGraph(
     djLibraryOverride: DjLibrarySource? = null,
     djOutputsOverride: DjOutputs? = null,
     midiPortsOverride: MidiPorts? = null,
+    studioBridgeOverride: com.fxstudio.app.studio.StudioBridge? = null,
+    previewOverride: com.fxstudio.app.studio.SoundPreview? = null,
 ) {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     val nativeOk = NativeEngine.load()
@@ -215,6 +217,34 @@ class AppGraph(
         post = { block -> mainHandler.post(block) },
         samplerPad = { pad, on -> if (on) drumBridge.trigger(pad, 1f) else drumBridge.release(pad) },
     ).also { midiRef = it }
+    // ---- Studio (Sound Packs + Remix) ----
+    private val soundStore = com.fxstudio.app.studio.SoundStore(File(app.filesDir, "sounds.json"))
+    private val studioBridge: com.fxstudio.app.studio.StudioBridge = studioBridgeOverride ?: com.fxstudio.app.studio.NativeStudioBridge
+    val sounds = com.fxstudio.app.studio.SoundLibrary(studioBridge, soundStore.load(), soundStore::save, File(app.filesDir, "sounds/user"),
+        previewOverride ?: com.fxstudio.app.studio.AudioTrackPreview(), scope,
+        toPad = { name, audio, pad -> drums.importSample(name, audio, pad) },
+        readWav = { f -> runCatching { com.fxstudio.app.audio.SampleDecoder.parseWav(f.readBytes(), com.fxstudio.app.studio.SoundLibrary.MAX_IMPORT_S) }.getOrNull() },
+        sampleRate = { status.value.sampleRate.takeIf { it > 0 } ?: 48000 })
+    val remix = com.fxstudio.app.studio.RemixController(studioBridge, djBridge, dj, File(app.filesDir, "stems"), RecordingExport.dir(app), scope,
+        drums = object : com.fxstudio.app.studio.RemixDrums {
+            override fun patterns() = drums.state.value.patterns.map { it.id to it.name }
+            override fun loadPattern(id: String) = drums.loadPattern(id)
+            override fun setFollowClock(on: Boolean) {
+                val v = if (on) 1f else if (dj.state.value.sampler.syncMachine) 1f else 0f
+                drumCatalog.global("sync_deck").let { i -> if (i >= 0) drumBridge.setGlobal(i, v) }
+            }
+            override fun play() = drums.play()
+            override fun stop() = drums.stop()
+        },
+        fxIndex = { id -> dj.fxCatalog?.chainIndex(id)?.takeIf { it >= 0 } },
+        startEngine = { requestStudioEngine() },
+        engineRunning = { AudioRuntime.state.value.let { it.running && it.source == SourceKind.STUDIO } })
+    /** Set by MainActivity: starts the Studio engine (service). */
+    @Volatile var requestStudioEngineHandler: (() -> Unit)? = null
+    fun requestStudioEngine() { requestStudioEngineHandler?.invoke() }
+    /** The Studio tab is shown (fast poll of the remix and loops). */
+    val studioVisible = MutableStateFlow(false)
+
     /** DJ mix recordings (WAV of the final DJ output). */
     val djRecorder = DjRecorder(djBridge, RecordingExport.dir(app))
     /** The DJ screen is shown (landscape, full screen). */
@@ -277,7 +307,9 @@ class AppGraph(
                         if (!pads.contentEquals(_padStates.value)) _padStates.value = pads.copyOf()
                     }
                     val djActive = djVisible.value || AudioRuntime.state.value.source == SourceKind.DJ
-                    if (djActive) launch(Dispatchers.Main) { dj.poll(); djRecorder.poll()?.let { dj.showMessage(it) } }
+                    if (djActive) launch(Dispatchers.Main) { dj.poll(); djRecorder.poll()?.let { dj.showMessage(it) }; sounds.poll() }
+                    val studioActive = studioVisible.value || AudioRuntime.state.value.source == SourceKind.STUDIO
+                    if (studioActive) launch(Dispatchers.Main) { remix.poll(); djRecorder.poll()?.let { remix.showMessage(it) } }
                     if (!drumCatalog.isEmpty) {
                         NativeEngine.nativeDrumPoll(drumBuf)
                         val dp = DrumPoll.from(drumBuf, maxPads)
@@ -288,7 +320,7 @@ class AppGraph(
                     }
                 }
                 // Fast refresh only while the UI is visible (meters/LEDs); slow otherwise (battery).
-                delay(if (uiVisible && (_status.value.running || djVisible.value)) 50 else 600)
+                delay(if (uiVisible && (_status.value.running || djVisible.value || studioVisible.value)) 50 else 600)
             }
         }
     }

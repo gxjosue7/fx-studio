@@ -30,6 +30,7 @@
 #include "DjTrack.h"
 #include "FxSlot.h"
 #include "KeyLock.h"
+#include "LoopPlayer.h"
 
 namespace fx {
 
@@ -120,6 +121,8 @@ public:
         float phaseError = 0.0f;  // follower beat phase error vs master (beats, -0.5..0.5)
     };
     DeckState deckState(int deck) const;
+    // Sound Pack loops locked to the beat clock (mixed after the crossfader, before the master FX).
+    LoopPlayer& loops() { return loops_; }
     float masterPeak() const { return masterPeak_.load(std::memory_order_relaxed); }
     uint32_t staleEvents() const { return stale_.load(std::memory_order_relaxed); }
     void setClockForTest(int64_t (*clock)()) { clock_ = clock ? clock : &steadyNowNs; }
@@ -176,7 +179,8 @@ private:
     float dryL_[kMaxBlock] = {}, dryR_[kMaxBlock] = {};
     int64_t (*clock_)() = &steadyNowNs;
     bool clockValid_ = false;
-    double clockBeat_ = 0.0, clockBpf_ = 0.0;
+    double clockBeat_ = 0.0, clockBpf_ = 0.0, blockBeat_ = 0.0;
+    LoopPlayer loops_;
 };
 
 }  // namespace fx

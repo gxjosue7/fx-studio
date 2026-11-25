@@ -950,6 +950,24 @@ class DjController(
             }
             cache.delete(key)
         }
+        val d = decodeToCache(e, interruptOnPlay = true)
+        if (d.handle == 0L) return if (d.interrupted) PreResult.INTERRUPTED else PreResult.FAILED
+        try {
+            val ok = bridge.analyze(d.handle, out)
+            storeAnalysis(e.id, ok, out)
+            return if (ok) PreResult.OK else PreResult.FAILED
+        } finally { bridge.trackRelease(d.handle) }
+    }
+
+    private class Decoded(val handle: Long, val interrupted: Boolean)
+
+    /**
+     * Decodes a library track straight into the cache (no deck involved). On success the returned
+     * handle holds one reference (release it) and the PCM is in the cache when it was complete.
+     * interruptOnPlay: the decode is abandoned as soon as a deck plays (background work).
+     */
+    private suspend fun decodeToCache(e: DjTrackEntry, interruptOnPlay: Boolean): Decoded {
+        val key = DjLibrary.cacheKey(e)
         val part = cache.part(key, nanoClock())
         var handle = 0L
         var written = 0L
@@ -975,30 +993,49 @@ class DjController(
                         }
                     })
                 }
-                val watch = launch { while (true) { if (anyDeckPlaying()) { interrupted = true; decodeJob.cancel(); break }; delay(PRE_WATCH_MS) } }
-                try { decodeJob.await() } catch (c: CancellationException) { if (interrupted) null else throw c } finally { watch.cancel() }
+                val watch = if (!interruptOnPlay) null else launch {
+                    while (true) { if (anyDeckPlaying()) { interrupted = true; decodeJob.cancel(); break }; delay(PRE_WATCH_MS) }
+                }
+                try { decodeJob.await() } catch (c: CancellationException) { if (interrupted) null else throw c } finally { watch?.cancel() }
             }
-            if (interrupted || r == null) { part.delete(); return PreResult.INTERRUPTED }
-            if (handle == 0L || written == 0L) { part.delete(); return PreResult.FAILED }
+            if (interrupted || r == null || handle == 0L || written == 0L) {
+                part.delete()
+                if (handle != 0L) { bridge.trackRelease(handle); handle = 0L }
+                return Decoded(0L, interrupted)
+            }
             bridge.trackFinish(handle)
             wb.finish()
-            val ok = bridge.analyze(handle, out)
-            storeAnalysis(e.id, ok, out)
             if (r.complete && !truncated && part.renameTo(cache.pcm(key))) {
                 cache.writeWave(key, DjWave(rate, written, wb.snapshot()))
-                cache.trim(_state.value.loaded.mapNotNull { id -> entry(id)?.let(DjLibrary::cacheKey) }.toSet())
+                cache.trim(_state.value.loaded.mapNotNull { id -> entry(id)?.let(DjLibrary::cacheKey) }.toSet() + key)
             } else part.delete()
-            return if (ok) PreResult.OK else PreResult.FAILED
+            val h = handle
+            handle = 0L
+            return Decoded(h, false)
         } catch (c: CancellationException) {
             part.delete()
             throw c
         } catch (t: Throwable) {
             part.delete()
-            return PreResult.FAILED
+            return Decoded(0L, false)
         } finally {
             if (handle != 0L) bridge.trackRelease(handle)
         }
     }
+
+    /** Path of the decoded PCM of a library track (decoding it now if needed); null if it cannot be decoded. */
+    suspend fun ensureDecoded(id: String): String? = kotlinx.coroutines.withContext(io) {
+        val e = entry(id) ?: return@withContext null
+        val f = cache.pcm(DjLibrary.cacheKey(e))
+        if (f.exists()) { cache.touch(DjLibrary.cacheKey(e)); return@withContext f.path }
+        val d = decodeToCache(e, interruptOnPlay = false)
+        if (d.handle == 0L) return@withContext null
+        bridge.trackRelease(d.handle)
+        if (f.exists()) f.path else null
+    }
+
+    /** Cache key of a library track (stems are stored under the same key). */
+    fun cacheKeyOf(id: String): String? = entry(id)?.let(DjLibrary::cacheKey)
 
     // ================================================================ library
     fun addFiles(uris: List<String>) {

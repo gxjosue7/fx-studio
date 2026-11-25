@@ -38,6 +38,7 @@ object EngineNotificationText {
             SourceKind.MIC -> "Microfone · " + plural(activeEffects, "efeito", "efeitos")
             SourceKind.TEST -> "Sinal de teste · " + plural(activeEffects, "efeito", "efeitos")
             SourceKind.DJ -> "DJ Mode · " + djText.ifBlank { "decks parados" }
+            SourceKind.STUDIO -> "Estúdio · Remix"
             null -> ""
         }
         val text = buildString {

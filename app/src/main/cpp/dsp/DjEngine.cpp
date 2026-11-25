@@ -224,6 +224,7 @@ void DjEngine::prepare(float sampleRate) {
         pflSm_[k].setup(sr_, 8.0f);
         pflSm_[k].snap(decks_[k]->get(kPfl) > 0.5f ? 1.0f : 0.0f);
     }
+    loops_.prepare(sr_);
     seenConfig_ = 0;
     prepared_ = true;
 }
@@ -268,6 +269,7 @@ void DjEngine::command(int deck, int cmd, int index, double value) {
 
 void DjEngine::pauseAll() {
     for (int d = 0; d < kDecks; ++d) command(d, kPause);
+    loops_.stopAll();
 }
 
 FxSlot* DjEngine::fxSlot(int target, int slot) {
@@ -297,6 +299,7 @@ void DjEngine::setFxParam(int target, int slot, int param, float value) {
 void DjEngine::collect() {
     std::lock_guard<std::mutex> lock(control_);
     retire_.drain();
+    loops_.collect();
 }
 
 DjEngine::DeckState DjEngine::deckState(int deck) const {
@@ -662,6 +665,7 @@ void DjEngine::renderAdd(float* l, float* r, int n, float* cueL, float* cueR) {
     int off = 0;
     while (off < n) {
         const int c = std::min(kMaxBlock, n - off);
+        blockBeat_ = clockBeat_ + (double)off * clockBpf_;
         processBlock(l + off, r + off, c, cueL && cueR ? cueL + off : nullptr, cueL && cueR ? cueR + off : nullptr);
         off += c;
     }
@@ -806,6 +810,7 @@ void DjEngine::processBlock(float* outL, float* outR, int n, float* cueL, float*
         sumR[i] = sr;
     }
     (void)ml; (void)mr;
+    loops_.render(sumL, sumR, n, clockValid_, blockBeat_, clockBpf_);
     // master FX follow the sync master's current tempo
     const Deck& md = *decks_[globals_[kSyncMaster].load(std::memory_order_relaxed) > 0.5f ? 1 : 0];
     const float mtempo = (float)((md.get(kBpm) > 1.0f ? md.get(kBpm) : 120.0f) * (1.0 + md.effPitch) * (1.0 + md.syncCorr));

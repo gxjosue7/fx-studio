@@ -38,7 +38,8 @@ enum class SourceKind(val label: String) {
     TEST("Sinal de teste interno"),
     CAPTURE("Captura de outros apps"),
     MIC("Microfone"),
-    DJ("DJ Mode");
+    DJ("DJ Mode"),
+    STUDIO("Estúdio (Remix)");
 
     /** Only these sources need the RECORD_AUDIO permission. */
     val needsMicrophone: Boolean get() = this == CAPTURE || this == MIC
@@ -101,6 +102,7 @@ class FxAudioService : LifecycleService() {
     private fun handleStart(intent: Intent) {
         val src = SourceKind.valueOf(intent.getStringExtra(EXTRA_SOURCE) ?: SourceKind.PADS.name)
         if (source == SourceKind.DJ && src != SourceKind.DJ) leaveDj()
+        if (source == SourceKind.STUDIO && src != SourceKind.STUDIO) leaveStudio()
         if (src == SourceKind.DJ) stopDrumMachine()  // the DJ source does not render the drums: never leave them "playing" silently
         releaseCurrent()
         source = src
@@ -127,9 +129,11 @@ class FxAudioService : LifecycleService() {
             SourceKind.MIC -> startNative(NativeEngine.SOURCE_MIC)
             SourceKind.CAPTURE -> startCapture(intent)
             SourceKind.DJ -> startDj()
+            SourceKind.STUDIO -> startStudio()
         }
         if (error != null) {
             if (src == SourceKind.DJ) leaveDj()
+            if (src == SourceKind.STUDIO) leaveStudio()
             releaseCurrent()
             AudioRuntime.update(RuntimeState(error = error))
             stopSelfCompat()
@@ -149,6 +153,18 @@ class FxAudioService : LifecycleService() {
     private fun leaveDj() {
         runCatching { graph.djRecorder.stop() }  // the recording is finalised (never left half-written)
         runCatching { graph.dj.pauseAll() }
+        runCatching { graph.djFocus.abandon() }
+    }
+
+    private fun startStudio(): String? {
+        if (!graph.djFocus.request()) return "Outro app está usando o áudio agora (ligação em andamento?). Tente de novo em seguida."
+        return startNative(NativeEngine.SOURCE_STUDIO)
+    }
+
+    /** Leaving the Studio source: remix paused, drum machine stopped, recording finalised, focus given back. */
+    private fun leaveStudio() {
+        runCatching { graph.djRecorder.stop() }
+        runCatching { graph.remix.onEngineStopped() }
         runCatching { graph.djFocus.abandon() }
     }
 
@@ -245,6 +261,7 @@ class FxAudioService : LifecycleService() {
     override fun onDestroy() {
         stopDrumMachine()
         if (source == SourceKind.DJ) leaveDj()
+        if (source == SourceKind.STUDIO) leaveStudio()
         releaseCurrent()
         if (AudioRuntime.state.value.running) AudioRuntime.update(RuntimeState(running = false))
         super.onDestroy()

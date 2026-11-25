@@ -10,6 +10,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.Science
 import androidx.compose.material.icons.rounded.Tune
@@ -44,6 +45,7 @@ enum class Tab(val label: String, val icon: ImageVector) {
     DIRECT("Direto", Icons.Rounded.Tune),
     LIBRARY("Biblioteca", Icons.Rounded.FolderOpen),
     DJ("DJ", Icons.Rounded.Album),
+    STUDIO("Estúdio", Icons.Rounded.Layers),
     LAB("Validação", Icons.Rounded.Science),
 }
 
@@ -124,6 +126,7 @@ fun AppRoot(graph: AppGraph, actions: UiActions, navRequest: MutableStateFlow<Ta
                         Tab.DIRECT -> DirectScreen(graph, actions)
                         Tab.LIBRARY -> LibraryScreen(graph, actions)
                         Tab.LAB -> LabScreen(graph, actions)
+                        Tab.STUDIO -> StudioScreen(graph, actions)
                         Tab.DJ -> {}
                     }
                 }

@@ -30,9 +30,16 @@ public:
     // One output frame for a playhead at `pos` source frames; `nativeStep` = srcRate / outRate.
     void process(const int16_t* pcm, int64_t avail, double pos, double nativeStep, float& l, float& r);
 
+    // Linked stems: the grain timing is searched ONCE on `guide` (e.g. the full mix) and the same
+    // grains are read from each of the `count` sources (same length/rate as the guide), so stems that
+    // sum to the mix stay sample-aligned and the cost is one search for all of them. out*: count values.
+    void processLinked(const int16_t* guide, const int16_t* const* srcs, int count, int64_t avail, double pos, double nativeStep,
+                       float* outL, float* outR);
+
     int hop() const { return hop_; }
 
 private:
+    void advance(const int16_t* guide, int64_t avail, double pos, double nativeStep);
     double bestStart(const int16_t* pcm, int64_t avail, double nominal, double continuation, double nativeStep);
     static constexpr int kMaxTarget = 512;
     std::vector<float> tgt_, grid_;  // search buffers (allocated in prepare)

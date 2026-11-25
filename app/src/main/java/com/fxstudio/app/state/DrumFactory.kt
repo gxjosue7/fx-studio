@@ -204,6 +204,12 @@ object DrumFactory {
         DrumPattern("latin", "Percussão latina", true, 16, 105f, 0.1f, mapOf(
             "role:perc1" to track(*at(N, 0, 3, 6, 10, 12)), "role:perc2" to track(*at(N, 2, 8, 14)),
             "role:shaker" to track(*every(1, 0, 60)), "role:kick" to track(*at(N, 0, 8)), "role:rim" to track(*at(80, 4, 12))), "Congas e bongôs"),
+        DrumPattern("tamborzao", "Funk Tamborzão", true, 16, 130f, 0f, mapOf(
+            "role:kick" to track(*at(A, 0), *at(N, 3, 6, 10, 13)), "role:clap" to track(*at(N, 4, 12)),
+            "role:perc1" to track(*at(80, 2, 7, 10, 14)), "role:hh" to track(*every(2, 0, 50))), "Funk carioca: bumbo 3+3+2 e palma no 2 e 4"),
+        DrumPattern("mandelao", "Funk Mandelão 150", true, 16, 150f, 0f, mapOf(
+            "role:kick" to track(*at(A, 0), *at(N, 3, 6, 8, 11, 14)), "role:clap" to track(*at(N, 4, 12)),
+            "role:hh" to track(*every(2, 0, 60)), "role:perc3" to track(*at(70, 6, 14))), "Funk de São Paulo, pesado, a 150 BPM"),
         DrumPattern("rock32", "Rock com virada (32 passos)", true, 32, 116f, 0f, mapOf(
             "role:kick" to track(*at(A, 0, 16), *at(N, 8, 10, 24)), "role:snare" to track(*at(N, 4, 12, 20), *at(N, 26, 27, 28, 29)),
             "role:hh" to track(*every(2, 0, N, 26)), "role:tom1" to track(*at(N, 28)), "role:tom2" to track(*at(N, 29, 30)),

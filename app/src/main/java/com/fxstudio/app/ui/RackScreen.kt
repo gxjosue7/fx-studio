@@ -346,6 +346,7 @@ private fun Transport(graph: AppGraph, actions: UiActions) {
                     SourceKind.TEST -> "Sinal de teste INTERNO gerado pelo app (não é o Spotify) — para testar os efeitos."
                     SourceKind.PADS -> "Os pads ficam no Modo Independente."
                     SourceKind.DJ -> "O DJ Mode fica na aba DJ."
+                    SourceKind.STUDIO -> "O Remix fica na aba Estúdio."
                 },
                 color = Fx.TextDim, style = MaterialTheme.typography.bodySmall,
             )

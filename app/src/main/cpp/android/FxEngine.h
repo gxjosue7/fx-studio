@@ -12,6 +12,7 @@
 
 #include "../dsp/DjEngine.h"
 #include "../dsp/DrumEngine.h"
+#include "../dsp/RemixEngine.h"
 #include "../dsp/FxChain.h"
 #include "../dsp/MixRecorder.h"
 #include "../dsp/OutputLayout.h"
@@ -21,7 +22,7 @@
 
 namespace fx {
 
-enum class Source : int { Test = 0, External = 1, Mic = 2, Pads = 3, Dj = 4 };
+enum class Source : int { Test = 0, External = 1, Mic = 2, Pads = 3, Dj = 4, Studio = 5 };
 
 // Indices of the status array exposed through JNI (keep in sync with EngineStatus.kt).
 enum StatusIndex : int {
@@ -40,6 +41,9 @@ public:
     PadBank& pads() { return pads_; }
     DrumEngine& drums() { return drums_; }
     DjEngine& dj() { return dj_; }
+    RemixEngine& remix() { return remix_; }
+    // Remix Studio: the drum machine plays on the remix beat clock (drum replacement).
+    void setStudioDrums(bool on) { studioDrums_.store(on); }
     MixRecorder& recorder() { return rec_; }
     int sampleRate() const { return (int)sr_; }
     // DJ Mode: level of the sampler (drum pads / drum machine) in the DJ mix, dB.
@@ -79,6 +83,8 @@ private:
     PadBank pads_;
     DrumEngine drums_;
     DjEngine dj_;
+    RemixEngine remix_;
+    std::atomic<bool> studioDrums_{false};
     bool padsPrepared_ = false;
     TestSignal test_;
     SpscRing ring_;

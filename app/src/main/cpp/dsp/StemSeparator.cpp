@@ -1,0 +1,155 @@
+#include "StemSeparator.h"
+
+#include <algorithm>
+#include <cmath>
+#include <vector>
+
+#include "DspCore.h"
+
+namespace fx {
+
+namespace {
+constexpr int N = 2048, H = 512, HALF = N / 2 + 1, T = 17, MID = T / 2, FW = 17;
+}
+
+bool separateStems(const int16_t* in, int64_t frames, float sr, const StemSink& sink, std::atomic<float>* progress,
+                   const std::atomic<bool>* cancel) {
+    if (!in || frames <= 0) return false;
+    Fft fft;
+    fft.prepare(N);
+    std::vector<float> win(N);
+    for (int i = 0; i < N; ++i) win[(size_t)i] = 0.5f - 0.5f * std::cos(kTwoPi * (float)i / (float)N);  // periodic Hann
+    const float olaNorm = 1.0f / 1.5f;  // Σ w² at 75 % overlap
+    // rings: packed spectrum X = FFT(L + iR) and mid magnitude, per frame
+    std::vector<float> ringRe((size_t)T * N), ringIm((size_t)T * N), ringMag((size_t)T * HALF);
+    std::vector<float> re(N), im(N), tmp(T), med(FW);
+    // per-bin weights
+    std::vector<float> wBass(HALF), wVoice(HALF);
+    for (int k = 0; k < HALF; ++k) {
+        const float f = (float)k * sr / (float)N;
+        wBass[(size_t)k] = f <= 120.0f ? 1.0f : f >= 250.0f ? 0.0f : 0.5f + 0.5f * std::cos(kPi * (f - 120.0f) / 130.0f);
+        float v = f < 150.0f ? 0.0f : f < 250.0f ? (f - 150.0f) / 100.0f : 1.0f;
+        if (f > 6000.0f) v *= f >= 10000.0f ? 0.0f : 0.5f + 0.5f * std::cos(kPi * (f - 6000.0f) / 4000.0f);
+        wVoice[(size_t)k] = v;
+    }
+    // overlap-add accumulators for drums, bass, vocals (packed L + iR: real = L, imag = R)
+    std::vector<float> olaRe((size_t)3 * N, 0.0f), olaIm((size_t)3 * N, 0.0f);
+    std::vector<int16_t> outBuf((size_t)4 * H * 2);
+    std::vector<float> mh(HALF), mDr(HALF), mBa(HALF), mVo(HALF);
+    // frame f covers input [f·H − (N − H), f·H + H): every sample gets the full 4-frame overlap
+    const int64_t first = -(int64_t)(N - H);
+    const int64_t totalFrames = (frames + (N - H)) / H + 1 + MID;
+    int64_t emitted = 0;
+    for (int64_t f = 0; f < totalFrames; ++f) {
+        if (cancel && cancel->load(std::memory_order_relaxed)) return false;
+        // ---- analysis of frame f ----
+        const int64_t s0 = first + f * H;
+        const int slot = (int)(f % T);
+        float* xr = ringRe.data() + (size_t)slot * N;
+        float* xi = ringIm.data() + (size_t)slot * N;
+        for (int i = 0; i < N; ++i) {
+            const int64_t p = s0 + i;
+            float l = 0.0f, r = 0.0f;
+            if (p >= 0 && p < frames) { l = in[p * 2] * (1.0f / 32768.0f); r = in[p * 2 + 1] * (1.0f / 32768.0f); }
+            xr[i] = l * win[(size_t)i];
+            xi[i] = r * win[(size_t)i];
+        }
+        fft.transform(xr, xi, false);
+        float* mg = ringMag.data() + (size_t)slot * HALF;
+        for (int k = 0; k < HALF; ++k) {
+            const int nk = (N - k) % N;
+            // unpack L_k = (X_k + conj X_{N−k}) / 2, R_k = (X_k − conj X_{N−k}) / 2i
+            const float lr = 0.5f * (xr[k] + xr[nk]), li = 0.5f * (xi[k] - xi[nk]);
+            const float rr = 0.5f * (xi[k] + xi[nk]), ri = -0.5f * (xr[k] - xr[nk]);
+            mg[k] = 0.5f * (std::sqrt(lr * lr + li * li) + std::sqrt(rr * rr + ri * ri));
+        }
+        // ---- masks for the centre frame c = f − MID ----
+        const int64_t c = f - MID;
+        if (c < 0) continue;
+        const int cs = (int)(c % T);
+        const float* cm = ringMag.data() + (size_t)cs * HALF;
+        const float* cr = ringRe.data() + (size_t)cs * N;
+        const float* ci = ringIm.data() + (size_t)cs * N;
+        const int avail = (int)std::min<int64_t>(T, f + 1);
+        for (int k = 0; k < HALF; ++k) {
+            for (int t = 0; t < avail; ++t) tmp[(size_t)t] = ringMag[(size_t)((f - t) % T) * HALF + k];
+            std::nth_element(tmp.begin(), tmp.begin() + avail / 2, tmp.begin() + avail);
+            const float hm = tmp[(size_t)(avail / 2)];
+            int nb = 0;
+            for (int j = k - FW / 2; j <= k + FW / 2; ++j) if (j >= 0 && j < HALF) med[(size_t)nb++] = cm[j];
+            std::nth_element(med.begin(), med.begin() + nb / 2, med.begin() + nb);
+            // percussive: frequency median, or the burst above the sustained level (a kick over a bass note)
+            const float pm = std::max(med[(size_t)(nb / 2)], cm[k] - hm);
+            const float h2 = hm * hm, p2 = pm * pm;
+            const float harm = h2 + p2 > 1e-20f ? h2 / (h2 + p2) : 0.5f;
+            // centredness of the bin: 2·Re(L·R*) / (|L|² + |R|²) ∈ [−1, 1]
+            const int nk = (N - k) % N;
+            const float lr = 0.5f * (cr[k] + cr[nk]), li = 0.5f * (ci[k] - ci[nk]);
+            const float rr = 0.5f * (ci[k] + ci[nk]), ri = -0.5f * (cr[k] - cr[nk]);
+            const float e = lr * lr + li * li + rr * rr + ri * ri;
+            float cen = e > 1e-20f ? 2.0f * (lr * rr + li * ri) / e : 0.0f;
+            cen = std::max(0.0f, cen);
+            cen = cen * cen * cen * cen;  // only clearly centred bins
+            mDr[(size_t)k] = 1.0f - harm;
+            mBa[(size_t)k] = harm * wBass[(size_t)k];
+            mVo[(size_t)k] = harm * (1.0f - wBass[(size_t)k]) * wVoice[(size_t)k] * cen;
+            (void)mh;
+        }
+        // ---- synthesis: masked packed spectrum → L + iR of each stem, overlap-add ----
+        const float* masks[3] = {mDr.data(), mBa.data(), mVo.data()};
+        for (int st = 0; st < 3; ++st) {
+            const float* m = masks[st];
+            for (int k = 0; k < N; ++k) {
+                const float w = m[k <= N / 2 ? k : N - k];  // real, symmetric mask keeps L and R separate
+                re[(size_t)k] = cr[k] * w;
+                im[(size_t)k] = ci[k] * w;
+            }
+            fft.transform(re.data(), im.data(), true);
+            float* oR = olaRe.data() + (size_t)st * N;
+            float* oI = olaIm.data() + (size_t)st * N;
+            for (int i = 0; i < N; ++i) {
+                const float g = win[(size_t)i] * olaNorm;  // Fft's inverse already divides by N
+                oR[i] += re[(size_t)i] * g;
+                oI[i] += im[(size_t)i] * g;
+            }
+        }
+        // samples [s_c, s_c + H) are complete
+        const int64_t sc = first + c * H;
+        const int64_t a = std::max<int64_t>(0, sc), b = std::min<int64_t>(frames, sc + H);
+        const int cnt = (int)std::max<int64_t>(0, b - a);
+        if (cnt > 0) {
+            int16_t* q[4] = {outBuf.data(), outBuf.data() + (size_t)H * 2, outBuf.data() + (size_t)H * 4, outBuf.data() + (size_t)H * 6};
+            for (int i = 0; i < cnt; ++i) {
+                const int o = (int)(a - sc) + i;
+                const float dl = olaRe[(size_t)o], dr = olaIm[(size_t)o];
+                const float bl = olaRe[(size_t)N + o], br = olaIm[(size_t)N + o];
+                const float vl = olaRe[(size_t)2 * N + o], vr = olaIm[(size_t)2 * N + o];
+                const int64_t p = a + i;
+                const float xl = in[p * 2] * (1.0f / 32768.0f), xr2 = in[p * 2 + 1] * (1.0f / 32768.0f);
+                const float ol = xl - dl - bl - vl, orr = xr2 - dr - br - vr;
+                auto s16 = [](float v) { return (int16_t)std::lround(std::max(-1.0f, std::min(1.0f, v)) * 32767.0f); };
+                q[kStemVocals][i * 2] = s16(vl); q[kStemVocals][i * 2 + 1] = s16(vr);
+                q[kStemDrums][i * 2] = s16(dl);  q[kStemDrums][i * 2 + 1] = s16(dr);
+                q[kStemBass][i * 2] = s16(bl);   q[kStemBass][i * 2 + 1] = s16(br);
+                q[kStemOther][i * 2] = s16(ol);  q[kStemOther][i * 2 + 1] = s16(orr);
+            }
+            for (int st = 0; st < 4; ++st) if (!sink(st, q[st], cnt)) return false;
+            emitted += cnt;
+        }
+        // shift the accumulators by H
+        for (int st = 0; st < 3; ++st) {
+            float* oR = olaRe.data() + (size_t)st * N;
+            float* oI = olaIm.data() + (size_t)st * N;
+            std::move(oR + H, oR + N, oR);
+            std::move(oI + H, oI + N, oI);
+            std::fill(oR + N - H, oR + N, 0.0f);
+            std::fill(oI + N - H, oI + N, 0.0f);
+        }
+        if (progress && (c & 63) == 0) progress->store((float)std::min(1.0, (double)emitted / (double)frames), std::memory_order_relaxed);
+        if (emitted >= frames) break;
+    }
+    if (progress) progress->store(1.0f);
+    return emitted == frames;
+}
+
+}  // namespace fx

@@ -182,11 +182,13 @@ void FxEngine::prepareForRate(float sr) {
         pads_.prepare(sr_);
         drums_.prepare(sr_);
         dj_.prepare(sr_);
+        remix_.prepare(sr_);
         padsPrepared_ = true;
     } else if (!padsPrepared_) {
         pads_.prepare(sr_);
         drums_.prepare(sr_);
         dj_.prepare(sr_);
+        remix_.prepare(sr_);
         padsPrepared_ = true;
     }
 }
@@ -352,6 +354,29 @@ oboe::DataCallbackResult FxEngine::onAudioReady(oboe::AudioStream* stream, void*
                 r[i] += sr[i] * g;
             }
             samplerGainCur_ = g1;
+        } else if (src == Source::Studio) {
+            std::fill(l, l + n, 0.0f);
+            std::fill(r, r + n, 0.0f);
+            remix_.renderAdd(l, r, n);  // 4 stems in lockstep
+            if (studioDrums_.load(std::memory_order_relaxed)) {
+                // drum replacement: the same DrumEngine (kits, patterns) on the remix beat clock
+                double cb = 0.0, cbpf = 0.0;
+                const bool cv = remix_.beatClock(cb, cbpf);
+                float* sl = smpL_.data();
+                float* sr = smpR_.data();
+                std::fill(sl, sl + n, 0.0f);
+                std::fill(sr, sr + n, 0.0f);
+                drums_.setBypass(false);
+                drums_.setExternalClock(cv, cb, cbpf);
+                drums_.renderAdd(sl, sr, n);
+                const float g1 = samplerGain_.load(std::memory_order_relaxed), g0 = samplerGainCur_;
+                for (int i = 0; i < n; ++i) {
+                    const float g = g0 + (g1 - g0) * (float)(i + 1) / (float)n;
+                    l[i] += sl[i] * g;
+                    r[i] += sr[i] * g;
+                }
+                samplerGainCur_ = g1;
+            }
         } else if (src == Source::Test) {
             const int64_t before = test_.lastClickSample();
             test_.render(l, r, n);
@@ -376,9 +401,9 @@ oboe::DataCallbackResult FxEngine::onAudioReady(oboe::AudioStream* stream, void*
             }
         }
         first = false;
-        if (src == Source::Pads || src == Source::Dj) chain_.processMaster(l, r, n);
+        if (src == Source::Pads || src == Source::Dj || src == Source::Studio) chain_.processMaster(l, r, n);
         else chain_.process(l, r, n);
-        if (src == Source::Dj) rec_.push(l, r, n);  // final DJ mix (decks + FX + sampler), never other apps
+        if (src == Source::Dj || src == Source::Studio) rec_.push(l, r, n);  // final DJ / remix mix, never other apps
         // Measurement click (after the chain so effects never alter it).
         if (injectClick_.exchange(false, std::memory_order_acq_rel)) {
             clickPos_ = 0;

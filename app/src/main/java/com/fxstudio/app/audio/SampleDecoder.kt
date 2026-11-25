@@ -27,18 +27,18 @@ object SampleDecoder {
         }
     }.getOrNull()?.substringBeforeLast('.') ?: "Sample"
 
-    fun decode(context: Context, uri: Uri): DecodedAudio {
+    fun decode(context: Context, uri: Uri, maxSeconds: Float = MAX_SECONDS): DecodedAudio {
         val head = context.contentResolver.openInputStream(uri)?.use { s -> ByteArray(12).also { s.read(it) } }
             ?: throw DecodeException("Não foi possível abrir o arquivo")
         if (String(head, 0, 4, Charsets.US_ASCII) == "RIFF" && String(head, 8, 4, Charsets.US_ASCII) == "WAVE") {
             val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: throw DecodeException("Leitura falhou")
-            return parseWav(bytes)
+            return parseWav(bytes, maxSeconds)
         }
-        return decodeWithMediaCodec(context, uri)
+        return decodeWithMediaCodec(context, uri, maxSeconds)
     }
 
     /** PCM 8/16/24/32-bit integer and 32-bit float WAV (any rate, mono/stereo; >2 channels keep the first two). */
-    fun parseWav(bytes: ByteArray): DecodedAudio {
+    fun parseWav(bytes: ByteArray, maxSeconds: Float = MAX_SECONDS): DecodedAudio {
         val bb = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
         if (bytes.size < 44) throw DecodeException("WAV muito curto")
         var pos = 12
@@ -67,7 +67,7 @@ object SampleDecoder {
         if (bps !in 1..4 || (fmt == 3 && bits != 32)) throw DecodeException("Resolução WAV não suportada ($bits bits)")
         val outCh = minOf(ch, 2)
         val total = dataLen / (bps * ch)
-        val frames = minOf(total, (MAX_SECONDS * rate).toInt())
+        val frames = minOf(total, (maxSeconds * rate).toInt())
         val out = FloatArray(frames * outCh)
         for (f in 0 until frames) for (c in 0 until outCh) {
             val o = dataOff + (f * ch + c) * bps
@@ -83,7 +83,7 @@ object SampleDecoder {
         return DecodedAudio(out, frames, outCh, rate.toFloat())
     }
 
-    private fun decodeWithMediaCodec(context: Context, uri: Uri): DecodedAudio {
+    private fun decodeWithMediaCodec(context: Context, uri: Uri, maxSeconds: Float = MAX_SECONDS): DecodedAudio {
         val ex = MediaExtractor()
         try {
             ex.setDataSource(context, uri, null)
@@ -102,7 +102,7 @@ object SampleDecoder {
             val info = MediaCodec.BufferInfo()
             var inDone = false
             var outDone = false
-            var limit = (MAX_SECONDS * rate).toInt()
+            var limit = (maxSeconds * rate).toInt()
             try {
                 while (!outDone) {
                     if (!inDone) {
@@ -121,7 +121,7 @@ object SampleDecoder {
                             rate = f.getInteger(MediaFormat.KEY_SAMPLE_RATE)
                             ch = f.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
                             floatPcm = f.containsKey(MediaFormat.KEY_PCM_ENCODING) && f.getInteger(MediaFormat.KEY_PCM_ENCODING) == AudioFormat.ENCODING_PCM_FLOAT
-                            limit = (MAX_SECONDS * rate).toInt()
+                            limit = (maxSeconds * rate).toInt()
                         }
                         o >= 0 -> {
                             val buf = codec.getOutputBuffer(o)!!.order(ByteOrder.LITTLE_ENDIAN)

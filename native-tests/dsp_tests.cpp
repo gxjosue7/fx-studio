@@ -948,6 +948,7 @@ static void testPads() {
 #include "dj_sampler_rec_tests.inc"
 #include "cue_tests.inc"
 #include "key_tests.inc"
+#include "studio_tests.inc"
 
 int main(int argc, char** argv) {
     const char* dump = argc > 1 ? argv[1] : nullptr;
@@ -1013,7 +1014,13 @@ int main(int argc, char** argv) {
                        {"cue: headphone bus (PFL)", cuetest::testCueBus},
                        {"cue: output layouts", cuetest::testOutputLayouts},
                        {"key: 24 known keys", keytest::testKnownKeys},
-                       {"key: no key, Camelot, cancel, long track", keytest::testNoKeyAndCamelot}};
+                       {"key: no key, Camelot, cancel, long track", keytest::testNoKeyAndCamelot},
+                       {"studio: factory sound packs", studiotest::testSoundFactory},
+                       {"studio: loops on the deck clock", studiotest::testLoopsOnTheDeckClock},
+                       {"studio: loop key lock and fades", studiotest::testLoopKeyLockAndClicks},
+                       {"studio: stem separation", studiotest::testStemSeparation},
+                       {"studio: remix engine", studiotest::testRemixEngine},
+                       {"studio: stem files and WAV export", studiotest::testStudioFiles}};
     std::printf("[drums: catalog json]\n");
     drumtest::testCatalogJson(drumDump);
     for (const auto& t : tests) {

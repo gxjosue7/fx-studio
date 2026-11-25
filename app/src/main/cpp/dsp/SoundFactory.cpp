@@ -400,8 +400,8 @@ int renderSound(const SoundRecipe& rIn, float sr, std::vector<float>& out) {
         default: break;
     }
     for (float& x : out) if (!std::isfinite(x)) x = 0.0f;
+    if (!loop) edgeFade(out, sr, 0.3f, 30.0f);
     normalize(out);
-    if (!loop) edgeFade(out, sr, 0.5f, 30.0f);
     return len;
 }
 

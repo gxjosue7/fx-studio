@@ -128,6 +128,7 @@ class MainActivity : ComponentActivity() {
         )
         graph.requestPadsEngineHandler = { startSource(SourceKind.PADS) }
         graph.requestDjEngineHandler = { startSource(SourceKind.DJ) }
+        graph.requestStudioEngineHandler = { startSource(SourceKind.STUDIO) }
         setContent { FxTheme { AppRoot(graph, actions, navRequest) } }
         lifecycleScope.launch {
             // The screen stays on in the DJ Mode (a set must not lock the phone) or when the user asked for it.
@@ -219,6 +220,7 @@ class MainActivity : ComponentActivity() {
             SourceKind.PADS -> withNotificationPermission { FxAudioService.start(this, SourceKind.PADS) }
             SourceKind.TEST -> withNotificationPermission { FxAudioService.start(this, SourceKind.TEST) }
             SourceKind.DJ -> withNotificationPermission { FxAudioService.start(this, SourceKind.DJ) }
+            SourceKind.STUDIO -> withNotificationPermission { FxAudioService.start(this, SourceKind.STUDIO) }
             SourceKind.MIC -> withMicPermission { ok ->
                 if (ok) FxAudioService.start(this, SourceKind.MIC)
                 else Toast.makeText(this, "Permissão de microfone necessária", Toast.LENGTH_SHORT).show()

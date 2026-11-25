@@ -99,7 +99,7 @@ double KeyLock::bestStart(const int16_t* pcm, int64_t avail, double nominal, dou
     return best;
 }
 
-void KeyLock::process(const int16_t* pcm, int64_t avail, double pos, double ns, float& l, float& r) {
+void KeyLock::advance(const int16_t* pcm, int64_t avail, double pos, double ns) {
     if (fresh_) {
         cur_ = pos;
         prev_ = -1.0;
@@ -121,6 +121,10 @@ void KeyLock::process(const int16_t* pcm, int64_t avail, double pos, double ns, 
         age_ = 0;
         fadeLen_ = hop_;
     }
+}
+
+void KeyLock::process(const int16_t* pcm, int64_t avail, double pos, double ns, float& l, float& r) {
+    advance(pcm, avail, pos, ns);
     float a, b;
     read(pcm, avail, cur_ + (double)age_ * ns, a, b);
     if (prev_ >= 0.0 && age_ < fadeLen_) {
@@ -132,6 +136,27 @@ void KeyLock::process(const int16_t* pcm, int64_t avail, double pos, double ns, 
     }
     l = a;
     r = b;
+    ++age_;
+}
+
+void KeyLock::processLinked(const int16_t* guide, const int16_t* const* srcs, int count, int64_t avail, double pos, double ns,
+                            float* outL, float* outR) {
+    advance(guide, avail, pos, ns);
+    const bool xf = prev_ >= 0.0 && age_ < fadeLen_;
+    const float w = !xf ? 1.0f : fadeLen_ == hop_ ? fade_[(size_t)age_] : fade_[(size_t)((int64_t)age_ * hop_ / fadeLen_)];
+    const double pc = cur_ + (double)age_ * ns, pp = prev_ + (double)age_ * ns;
+    for (int s = 0; s < count; ++s) {
+        float a, b;
+        read(srcs[s], avail, pc, a, b);
+        if (xf) {
+            float pa, pb;
+            read(srcs[s], avail, pp, pa, pb);
+            a = a * w + pa * (1.0f - w);
+            b = b * w + pb * (1.0f - w);
+        }
+        outL[s] = a;
+        outR[s] = b;
+    }
     ++age_;
 }
 

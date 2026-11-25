@@ -3,6 +3,7 @@ package com.fxstudio.app.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
@@ -57,7 +58,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-enum class DjPanelTab(val label: String) { FX("EFEITOS"), SAMPLER("SAMPLER"), GRID("BPM · GRADE"), REC("GRAVAÇÕES"), CUE("PRÉ-ESCUTA"), MIDI("MIDI") }
+enum class DjPanelTab(val label: String) { FX("EFEITOS"), SAMPLER("SAMPLER"), GRID("BPM · GRADE"), REC("GRAVAÇÕES"), CUE("PRÉ-ESCUTA"), MIDI("MIDI"), LOOPS("LOOPS") }
 
 /** Overlay panel of the DJ Mode (effects, sampler, beat grid, recordings). It swallows every touch it does not use. */
 @Composable
@@ -72,8 +73,9 @@ fun DjPanel(graph: AppGraph, actions: UiActions, tab: DjPanelTab, deck: Int, onT
         }
         .padding(8.dp).testTag("dj_panel_${tab.name.lowercase()}")) {
         Row(Modifier.fillMaxWidth().height(30.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            DjPanelTab.entries.forEach { t -> TabChip(t.label, t == tab, Modifier.testTag("dj_tab_${t.name.lowercase()}")) { onTab(t) } }
-            Spacer(Modifier.weight(1f))
+            Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                DjPanelTab.entries.forEach { t -> TabChip(t.label, t == tab, Modifier.testTag("dj_tab_${t.name.lowercase()}")) { onTab(t) } }
+            }
             TabChip("FECHAR ✕", false, Modifier.testTag("dj_panel_close")) { onClose() }
         }
         Spacer(Modifier.height(6.dp))
@@ -85,6 +87,7 @@ fun DjPanel(graph: AppGraph, actions: UiActions, tab: DjPanelTab, deck: Int, onT
                 DjPanelTab.REC -> RecTab(graph, actions, onLoad)
                 DjPanelTab.CUE -> DjCueTab(graph)
                 DjPanelTab.MIDI -> DjMidiTab(graph, actions)
+                DjPanelTab.LOOPS -> SoundsPanel(graph, actions, forLoops = true)
             }
         }
     }
