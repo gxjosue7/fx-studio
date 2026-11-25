@@ -39,6 +39,7 @@ O Modo D só é aprovado com **todas** as medições aprovadas e todas as respos
 Automáticas (o app faz sozinho; deixe o celular parado):
 1. **Preparação** — confere decks carregados, BPM, foco de áudio e saída.
 2. **Autoteste do motor no aparelho** — ~5 s: análise de BPM, posição, SYNC, EQ, crossfader, os 22 efeitos do DJ em deck e master, quantize do sampler, gravação, key lock (tom e pior callback de 2 decks com KEY) e folga de CPU **no processador do seu Redmi**.
+2b. **Autoteste 1.4** — alguns segundos: isolamento da pré-escuta, detecção de tom, velocidade e exatidão da separação em 4 stems (mostra a estimativa para uma faixa de 5 min), Remix com 4 stems + key lock + efeitos (pior callback; acima de 2000 µs fica ATENÇÃO: use o Remix sem KEY LOCK se houver falhas), loops na grade do deck e os 154 tipos de som de fábrica.
 3. **Sessão ao vivo de 30 s** — os dois decks tocam juntos (SYNC se houver BPM), com efeitos nos decks e no master, pads do sampler e gravação. Mede CPU, falhas de buffer, memória, sincronia e o arquivo gravado. (Usa o seu som: baixe o volume se quiser.)
 
 Físicas (pedem uma ação sua):
@@ -48,7 +49,7 @@ Físicas (pedem uma ação sua):
 7. **Tela apagada** — ao executar, apague a tela em até 5 s, espere ~20 s e desbloqueie.
 8. **Interrupções** — durante os 40 s, receba uma ligação (deve pausar e voltar sozinho) ou dê play num vídeo em outro app (deve pausar e **não** voltar).
 9. **Sessão longa (10 min)** — deixe tocando; mede CPU, falhas e memória ao longo do tempo. Avalie você o aquecimento.
-10. **Escuta guiada** — na aba DJ faça cada ação da lista (deck A/B, crossfader, EQ, filtro, SYNC, efeito no deck e no master, ROLL, scratch, sampler, ouvir a gravação) e marque o que ouviu.
+10. **Escuta guiada** — na aba DJ faça cada ação da lista (deck A/B, crossfader, EQ, filtro, SYNC, efeito no deck e no master, ROLL, scratch, sampler, ouvir a gravação) e marque o que ouviu. Itens da 1.4: **PRÉ-ESCUTA SPLIT** (fone com fio: esquerdo = mix, direito = deck com 🎧; pode usar um cabo Y para a caixa), **USB 4 canais** (só se tiver a interface), **MIDI** (só se tiver controlador: LEARN de PLAY e de um fader), **tom** no deck depois de ANALISAR TUDO, **LOOP** de pack entrando no compasso e **Estúdio** (separar, MUTE/SOLO, trocar bateria em sincronia). Marque "Não ouvi" no que não tiver hardware para testar e anote no campo de observações.
 
 Questionário (10 perguntas) → **SALVAR / COMPARTILHAR** o relatório (.md e .json). O modo J só é aprovado com **todas** as etapas aprovadas, latência medida e respostas boas; o relatório separa o que foi automático do que dependeu de você e marca como **NÃO EXECUTADO** o que não rodou.
 

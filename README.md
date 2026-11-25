@@ -4,7 +4,9 @@ Processador de efeitos de áudio em tempo real para Android (Kotlin + Jetpack Co
 
 O **Modo Independente** (padrão) toca os sons do próprio FX Studio por cima de qualquer música, pela mesma saída: **FX Pads** (fontes sintetizadas + efeitos), **Drum Pads** (45 instrumentos sintetizados), **Drum Machine** (sequenciador de 16/32 passos) e **Kits** (12 de gênero + todos os instrumentos), com **22 Drum FX** e efeitos rítmicos. Não captura nem altera o Spotify. Ver [`docs/DRUMS.md`](docs/DRUMS.md).
 
-O **DJ Mode** (aba **DJ**, em paisagem) tem **duas decks independentes** com músicas do celular, **BPM automático com grade de batidas**, **SYNC de andamento e fase**, **QUANTIZE**, waveforms, jog wheels (scratch e pitch bend), CUE/hot cues/loops/roll/reverse/beat jump, mixer com TRIM, EQ de 3 bandas com corte total, filtro, faders, VU e crossfader, **efeitos por deck e no master**, **sampler** com os kits dos Drums e **gravação da mixagem em WAV**. Ao entrar, pausa o Spotify (foco de áudio) e continua tocando em segundo plano e com a tela apagada. Ver [`docs/DJ.md`](docs/DJ.md).
+O **DJ Mode** (aba **DJ**, em paisagem) tem **duas decks independentes** com músicas do celular, **BPM automático com grade de batidas**, **SYNC de andamento e fase**, **QUANTIZE**, waveforms, jog wheels (scratch e pitch bend), CUE/hot cues/loops/roll/reverse/beat jump, mixer com TRIM, EQ de 3 bandas com corte total, filtro, faders, VU e crossfader, **efeitos por deck e no master**, **sampler** com os kits dos Drums e **gravação da mixagem em WAV**. Ao entrar, pausa o Spotify (foco de áudio) e continua tocando em segundo plano e com a tela apagada. Na 1.4: **pré-escuta** (🎧 por canal, saída SPLIT ou USB 4 canais), **controladores MIDI** (USB/Bluetooth, LEARN), **tom em Camelot** com pré-análise da biblioteca e **4 loops** de packs presos ao tempo do deck. Ver [`docs/DJ.md`](docs/DJ.md).
+
+A aba **Estúdio** (1.4) tem a **biblioteca de sons** (11 packs originais gerados pelo próprio app: loops, one-shots, baixos, vocal chops, risers, transições) e o **Remix Studio** (separa uma faixa em vocal, bateria, baixo e outros; MUTE/SOLO, efeito por stem, tempo com key lock e **troca de bateria** pela Drum Machine em sincronia). Ver [`docs/SONS.md`](docs/SONS.md) e [`docs/REMIX.md`](docs/REMIX.md).
 
 > **Sobre o Spotify, sem rodeios:** o Android não oferece a apps comuns uma forma de colocar DSP próprio *no lugar* do áudio de outro app. O FX Studio implementa as três aproximações legítimas (captura paralela, captura com substituição e efeitos da plataforma na sessão do Spotify) e um protocolo que mede qual delas funciona no seu Redmi com a sua JBL. Detalhes, fontes e critérios em [`docs/SPOTIFY_COMPATIBILITY.md`](docs/SPOTIFY_COMPATIBILITY.md). A validação no aparelho está **pendente**: siga [`docs/VALIDACAO_REDMI.md`](docs/VALIDACAO_REDMI.md).
 
@@ -12,10 +14,10 @@ O **DJ Mode** (aba **DJ**, em paisagem) tem **duas decks independentes** com mú
 
 | Arquivo | Uso |
 |---|---|
-| `entregas/FX-Studio-release.apk` | Versão otimizada (R8), assinada com a chave do projeto. **Recomendada.** |
-| `entregas/FX-Studio-debug.apk` | Versão de depuração (maior; usada nos testes instrumentados). |
+| `entregas/FX-Studio-release-unsigned.apk` | 1.4.0 otimizada (R8), **sem assinatura**: assine com a chave do projeto (CN=FX Studio) para instalar por cima da 1.3.0. |
+| `entregas/FX-Studio-debug.apk` | 1.4.0 de depuração, instalável já (chave debug do ambiente: exige desinstalar a versão anterior). |
 
-As duas usam o mesmo pacote (`com.fxstudio.app`), mas chaves diferentes: para trocar de uma para a outra, desinstale antes.
+Detalhes e SHA-256 em [`entregas/LEIA-ME.md`](entregas/LEIA-ME.md).
 
 ## Instalação no celular (Redmi / HyperOS)
 
@@ -83,13 +85,14 @@ Kotlin 2.2 · Jetpack Compose (BOM 2025.12) · Material 3 · Coroutines · kotli
 - [`docs/DRUMS.md`](docs/DRUMS.md): Drum Pads, Drum Machine, Kits, Drum FX, persistência e proteção contra disparos involuntários.
 - [`CLAUDE.md`](CLAUDE.md) e [`docs/PROXIMA_SESSAO.md`](docs/PROXIMA_SESSAO.md): memória do projeto, regras e pendências.
 - [`docs/DJ.md`](docs/DJ.md): DJ Mode (decks, BPM e grade, SYNC e quantize, efeitos, sampler, gravação, foco de áudio, segundo plano, key lock, limitações).
+- [`docs/SONS.md`](docs/SONS.md) e [`docs/REMIX.md`](docs/REMIX.md): biblioteca de sons, loops no tempo do deck, separação em stems (estudo Demucs/Spleeter/Open-Unmix) e Remix Studio.
 - [`docs/TESTING.md`](docs/TESTING.md): o que foi testado, resultados e o que está pendente.
 - [`docs/screenshots/`](docs/screenshots/): telas renderizadas a partir do código real.
 
 ## Limitações conhecidas
 
-- **Validação física pendente:** Modo Independente, Drums e DJ Mode foram testados no computador (4839 verificações nativas, 142 testes JVM/UI), mas não no Redmi com Spotify + JBL. Bluetooth, segundo plano, interrupções, CPU real e escuta dependem do aparelho: Laboratório, abas **I**, **D** e **J** (roteiro em `docs/VALIDACAO_REDMI.md`).
-- DJ Mode: key lock (KEY) incluído e testado no computador, ainda sem medição no aparelho; sem pré-escuta em fone separado e sem MIDI/USB (ver `docs/DJ.md`).
+- **Validação física pendente:** Modo Independente, Drums e DJ Mode foram testados no computador (4953 verificações nativas, 163 testes JVM/UI), mas não no Redmi com Spotify + JBL. Bluetooth, segundo plano, interrupções, CPU real e escuta dependem do aparelho: Laboratório, abas **I**, **D** e **J** (roteiro em `docs/VALIDACAO_REDMI.md`).
+- DJ Mode: key lock, pré-escuta, MIDI, tom, loops e Remix testados no computador, ainda sem medição no aparelho (Validação › J › Autoteste 1.4). Pré-escuta separada por Bluetooth não é prometida (o Android não oferece duas saídas confiáveis). Stems por DSP: úteis, mas menos limpos que IA (ver `docs/REMIX.md`).
 
 - Efeitos no áudio do Spotify dependem do modo aprovado no laboratório (ver relatório). No Modo A só funcionam efeitos aditivos. No Modo C só os efeitos da plataforma.
 - A latência do Bluetooth (tipicamente 150–250 ms) soma-se a tudo que o FX Studio toca. O laboratório mede o valor real.

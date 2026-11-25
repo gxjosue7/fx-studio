@@ -58,7 +58,12 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            signingConfig = if (hasReleaseKey) signingConfigs.getByName("release") else signingConfigs.getByName("debug")
+            // -PunsignedRelease: no signature at all (to be signed later with the project key, CN=FX Studio)
+            signingConfig = when {
+                project.hasProperty("unsignedRelease") -> null
+                hasReleaseKey -> signingConfigs.getByName("release")
+                else -> signingConfigs.getByName("debug")
+            }
         }
     }
 

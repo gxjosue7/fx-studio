@@ -99,6 +99,7 @@ class LabVerdictTests {
     private fun djRun(vararg override: Pair<String, Verdict>): LabRun {
         val st = djSteps.associateWith { Verdict.PASS }.toMutableMap()
         st["latency"] = Verdict.INFO
+        st["studio_selftest"] = Verdict.PASS
         override.forEach { (k, v) -> st[k] = v }
         return LabRun(LabMode.J_DJ, 0, steps = st.mapValues { (k, v) -> StepResult(k, v, "") }, answers = djAnswers())
     }
@@ -116,6 +117,10 @@ class LabVerdictTests {
             assertEquals(Verdict.FAIL, verdict(djRun(id to Verdict.SKIPPED)).first)
             assertEquals(Verdict.FAIL, verdict(djRun(id to Verdict.WARN)).first)
         }
+        // 1.4 self-test: required; a WARN (slow separation, high remix callback) still approves, FAIL / missing does not
+        assertEquals(Verdict.PASS, verdict(djRun("studio_selftest" to Verdict.WARN)).first)
+        assertEquals(Verdict.FAIL, verdict(djRun("studio_selftest" to Verdict.FAIL)).first)
+        assertEquals(Verdict.FAIL, verdict(djRun().let { it.copy(steps = it.steps - "studio_selftest") }).first)
         // latency must be measured
         assertEquals(Verdict.FAIL, verdict(djRun().let { it.copy(steps = it.steps - "latency") }).first)
         // the listener's bad answers fail it even with every measurement green
@@ -127,7 +132,7 @@ class LabVerdictTests {
         val steps = LabProtocol.steps(LabMode.J_DJ)
         val auto = steps.filter { !it.physical }.map { it.id }
         val phys = steps.filter { it.physical }.map { it.id }
-        assertEquals(listOf("prep", "dj_selftest", "dj_live"), auto)
+        assertEquals(listOf("prep", "dj_selftest", "studio_selftest", "dj_live"), auto)
         assertTrue(phys.containsAll(listOf("latency", "route", "dj_background", "dj_screen_off", "interruption", "dj_soak", "guided")))
         assertEquals(10, LabProtocol.djQuestions.size)
     }

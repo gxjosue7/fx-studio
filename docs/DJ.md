@@ -215,3 +215,30 @@ Muda o andamento sem mudar o tom. Botão **KEY** em cada deck; vale também com 
 - **Andamento variável:** em músicas com tempo variável a grade é uma média, e o SYNC corrige por trechos.
 - **Formatos protegidos (DRM)** e faixas de streaming (Spotify) não podem ser carregados nos decks.
 - **Bluetooth** soma a própria latência (150–250 ms típicos) a tudo que sai do celular, inclusive scratch e CUE.
+
+
+## 1.4.0: pré-escuta, MIDI, tom e loops
+
+### Pré-escuta (CUE no fone)
+- Botão **🎧 CUE** em cada canal do mixer (vários ao mesmo tempo). O sinal é **pré-fader e depois do EQ/filtro/FX** (como num mixer de DJ): dá para ouvir a próxima música com o fader fechado.
+- Painel **PRÉ-ESCUTA**: **MIX** (CUE ↔ MASTER) e **NÍVEL** do fone; saída:
+  - **DESLIGADA** — saída estéreo normal (o cue não é ouvido).
+  - **SPLIT** — uma saída estéreo com fio: **esquerdo = mix (mono), direito = fone (mono)**. Com um cabo Y: um lado na caixa, outro no fone.
+  - **USB 4 CANAIS** — interface USB com ≥ 4 saídas: **1/2 = master, 3/4 = fone**. Sem interface, volta para DESLIGADA com aviso; se a interface é desconectada, o motor reabre na saída padrão em estéreo e o painel mostra o roteamento **real** (não o pedido).
+- **Bluetooth:** o Android não oferece duas saídas de áudio independentes de forma confiável a um app; pré-escuta separada por Bluetooth **não é prometida**. SPLIT pelo Bluetooth funciona tecnicamente, mas os dois lados chegam ao mesmo aparelho.
+- O master nunca é alterado pelo cue (verificado: bit-idêntico com e sem o barramento de cue). A gravação continua sendo só o master.
+
+### MIDI
+- `android.media.midi`: controladores **USB** (classe MIDI, via OTG) conectam sozinhos; **Bluetooth LE MIDI** com **PROCURAR BLUETOOTH MIDI** (pede a permissão de Bluetooth).
+- Painel **MIDI**: toque numa função (PLAY, CUE, SYNC, 🎧, KEY, 8 HOT CUES, 8 PADS do sampler, LOOP 4, SAIR DO LOOP, FX 1/2, JOG toque/giro, PITCH, FADER, TRIM, EQ, FILTRO, CROSSFADER, MASTER, MIX da pré-escuta) e mexa no controle: **LEARN**. Jog: o tipo de encoder relativo é detectado (complemento de dois ou deslocado de 64). **INV** inverte; **SOFT TAKEOVER** evita saltos quando o knob físico está longe do valor do app. Mapeamento salvo em `midi.json`.
+- As ações passam pelas mesmas funções do toque na tela (mesmas regras: CUE sem faixa não faz nada, etc.).
+- Limitações: sem LEDs de retorno para o controlador; sem mapeamentos prontos de fabricantes; jog a 128 passos por volta (ajustável no código).
+
+### Tom (Camelot)
+- A análise da faixa agora também detecta o tom (chroma por picos espectrais + perfis de Krumhansl–Kessler). Aparece na biblioteca (`8A Am`) e no deck (código Camelot). Sem KEY, o código acompanha a mudança de pitch (±1 semitom a cada ~6 %); fica **verde** quando os dois decks são harmonicamente compatíveis (mesmo código, ±1, ou relativo maior/menor).
+- **ANALISAR TUDO (BPM · TOM)** na biblioteca: analisa toda a biblioteca em segundo plano, uma faixa por vez, **pausando enquanto algum deck toca** (uma decodificação em andamento é abandonada e refeita depois). As faixas decodificadas ficam no cache (carregam na hora depois).
+- Precisão: 24/24 tons em faixas sintéticas; em música real algoritmos desse tipo erram mais (tipicamente confundem relativo maior/menor ou quinta). Faixas analisadas antes da 1.4 são reanalisadas uma vez (BPM manual e grade editada são preservados).
+- A posição desenhada na waveform agora compensa a latência de saída (o playhead fica onde o som está sendo ouvido).
+
+### Loops (painel LOOPS)
+- 4 slots com loops dos packs (ou importados): ▶ entra na próxima **batida** ou **compasso** da grade do deck master (ou na hora, sem deck com BPM); ■ para no fim do loop. **KEY** mantém o tom quando o deck tem outro BPM. Detalhes em `docs/SONS.md`.

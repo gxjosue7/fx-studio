@@ -2,8 +2,8 @@
 
 | Camada | Onde roda | Status | Resultado |
 |---|---|---|---|
-| Suíte DSP C++ (`native-tests/`): 60 efeitos, pads, 45 instrumentos, Drum Machine, Drum FX, disparos involuntários, DJ engine, análise de BPM, sync/quantize, sampler, gravação, key lock, autoteste | Host Linux x86-64 | ✅ executada | **4839 verificações, 0 falhas** |
-| Testes JVM/Robolectric de estado/presets/regras/Drums/DJ (biblioteca, pastas, gestos)/Lab + telas (`app/src/test`) | JVM | ✅ executados | **142/142 aprovados** |
+| Suíte DSP C++ (`native-tests/`): 60 efeitos, pads, 45 instrumentos, Drum Machine, Drum FX, disparos involuntários, DJ engine, análise de BPM, sync/quantize, sampler, gravação, key lock, autoteste | Host Linux x86-64 | ✅ executada | **4953 verificações, 0 falhas** |
+| Testes JVM/Robolectric de estado/presets/regras/Drums/DJ (biblioteca, pastas, gestos)/Lab + telas (`app/src/test`) | JVM | ✅ executados | **163/163 aprovados** |
 | Renderização da UI com Robolectric (gráficos nativos), incluindo gestos | JVM | ✅ executados | telas renderizadas em `app/build/screenshots/` |
 | Compilação dos APKs debug e release (NDK, 3 ABIs) | Gradle | ✅ | gerados e verificados (assinatura, versão, funções JNI do DJ) |
 | Testes instrumentados (`app/src/androidTest`) | **Aparelho** | ⏳ pendente | compilam; precisam do Redmi via USB |
@@ -12,6 +12,20 @@
 | Modos A/B/C (processar o áudio do Spotify) | **Aparelho + JBL** | ⏳ pendente | idem |
 
 Não há emulador neste ambiente (sem KVM). Nenhum resultado de aparelho foi simulado.
+
+
+## 1.4.0: pré-escuta, MIDI, tom, Sound Packs, Remix (o que foi testado e onde)
+
+| Recurso | Computador (nativo) | JVM / Robolectric | Aparelho |
+|---|---|---|---|
+| Pré-escuta (PFL) | barramento só com o deck em 🎧, pré-fader e pós-EQ, mix 0/0,5/1, nível −6 dB, silêncio sem PFL, troca sem cliques, **master bit-idêntico com o cue ligado**; layouts estéreo/SPLIT/4 canais e queda para estéreo informada | roteamento (planos, USB sem 4 canais → desligado com aviso, desconexão), persistência, `dj.json` antigo; painel PRÉ-ESCUTA e botão 🎧 na tela | ⏳ fone com fio (SPLIT), interface USB 4 canais |
+| MIDI | — | parser (running status, real-time, SysEx, mensagem partida), LEARN e substituição, jog relativo (2 codificações), soft takeover, pitch bend 14 bits, persistência, controlador → DJ (CUE, fader, jog, PFL, pad, crossfader); painel MIDI com LEARN | ⏳ controlador USB e Bluetooth LE |
+| Tom | 24 tons em faixas sintéticas: **24/24 exatos**; ruído sem tom confiável; silêncio e faixa curta recusados; cancelamento; Camelot; 5 min em ~0,14 s | Camelot, tom com pitch/KEY, compatibilidade harmônica; pré-análise da biblioteca, **espera enquanto um deck toca**, decodificação abandonada e refeita; playhead atrás da latência de saída | ⏳ músicas reais |
+| Sons / loops | 154 receitas (11 gêneros × 14 tipos) finitas, −1 dBFS, loops com duração exata, determinismo, gêneros diferentes; loops a 130 BPM num deck a 124: começam no compasso, **todas as batidas < 1 ms por 20 s**, seguem +6 % de pitch, param no fim do ciclo; key lock mantém 440 Hz | catálogo (11 packs, 187 itens, ids estáveis), filtros e busca, manifesto (licença obrigatória, caminhos), biblioteca (render, cache, pré-escuta, pad, loops, importação com validação, packs do usuário); painel LOOPS e aba SONS | ⏳ escuta e tempo no aparelho |
+| Remix | **stems somam a faixa (≤ 3 LSB)**; SDR vocal 7,6 / bateria 4,0 / baixo 15,1 / outros 9,1 dB; ~18× tempo real; cancelamento e disco cheio; todos os stems = original; solo, mute (chimbal −12 dB+), tempo 1,25×, key lock mantém 330 Hz, relógio de batidas; arquivos e WAV | controlador (abrir, separar, reabrir sem separar de novo, mixer, FX, trocar bateria, exportações, fechar liberando tudo); fluxo completo na aba Estúdio | ⏳ velocidade, CPU e temperatura |
+| Laboratório | autoteste 1.4 no host (isolamento −119 dB, tom, stems, Remix, loops, sons) | regra do modo J exige a etapa nova (ATENÇÃO aprova, falha/ausente reprova) | ⏳ Validação › J |
+
+**Nota de tempo no computador:** as verificações de "pior callback" (key lock do DJ, Remix) medem tempo real e oscilam na VM de testes: com o Gradle rodando em paralelo o autoteste do DJ chegou a 1791–2607 µs; rodando sozinho, 148–295 µs (limite 600 µs). Rode a suíte nativa sem outros processos pesados.
 
 ## DJ Mode
 
