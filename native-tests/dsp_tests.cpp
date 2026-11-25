@@ -1020,7 +1020,8 @@ int main(int argc, char** argv) {
                        {"studio: loop key lock and fades", studiotest::testLoopKeyLockAndClicks},
                        {"studio: stem separation", studiotest::testStemSeparation},
                        {"studio: remix engine", studiotest::testRemixEngine},
-                       {"studio: stem files and WAV export", studiotest::testStudioFiles}};
+                       {"studio: stem files and WAV export", studiotest::testStudioFiles},
+                       {"studio: device self-test", studiotest::testStudioSelfTest}};
     std::printf("[drums: catalog json]\n");
     drumtest::testCatalogJson(drumDump);
     for (const auto& t : tests) {

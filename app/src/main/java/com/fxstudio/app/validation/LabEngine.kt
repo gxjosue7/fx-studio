@@ -101,6 +101,7 @@ class LabEngine(
         return when (stepId) {
             "prep" -> lab.prep()
             "dj_selftest" -> lab.selfTest()
+            "studio_selftest" -> lab.studioSelfTest()
             "dj_live" -> lab.live()
             "latency" -> latency()
             "route" -> lab.route()

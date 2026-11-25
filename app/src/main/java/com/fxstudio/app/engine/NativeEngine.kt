@@ -138,6 +138,8 @@ object NativeEngine {
     external fun nativeRemixSeek(seconds: Double)
     external fun nativeRemixCollect()
     external fun nativeRemixState(out: DoubleArray)
+    /** Device self-test of 1.4 (cue, key, stems, remix, loops, sounds); 13 values, see JniBridge.cpp. */
+    external fun nativeStudioSelfTest(out: DoubleArray)
     /** Output device (0 = default) and channel count (2/4) for the stream; reopens a running stream. */
     external fun nativeSetOutputRoute(deviceId: Int, channels: Int)
     external fun nativeDjSelfTest(tmpDir: String, out: DoubleArray): String

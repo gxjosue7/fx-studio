@@ -32,6 +32,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalView
 import com.fxstudio.app.AppGraph
@@ -107,7 +108,7 @@ fun AppRoot(graph: AppGraph, actions: UiActions, navRequest: MutableStateFlow<Ta
                             selected = tab == t,
                             onClick = { if (t == Tab.DJ) beforeDj = tab; tab = t; haptics.tick() },
                             icon = { Icon(t.icon, null) },
-                            label = { Text(t.label) },
+                            label = { Text(t.label, maxLines = 1, softWrap = false, fontSize = 10.sp, overflow = androidx.compose.ui.text.style.TextOverflow.Clip) },
                             colors = NavigationBarItemDefaults.colors(
                                 selectedIconColor = Fx.Cyan, selectedTextColor = Fx.Cyan,
                                 indicatorColor = Fx.Electric.copy(alpha = 0.18f),

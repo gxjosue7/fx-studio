@@ -124,6 +124,12 @@ object LabProtocol {
         "dj:sync" to "SYNC: batidas alinhadas", "dj:fx_deck" to "Efeito num deck (FX pad)", "dj:fx_master" to "Efeito no master",
         "dj:roll" to "ROLL (segurar e soltar)", "dj:scratch" to "Scratch no jog", "dj:sampler" to "Pad do sampler",
         "dj:rec" to "Gravação tocada de volta",
+        "cue:split" to "PRÉ-ESCUTA SPLIT com fone com fio: L = mix, R = deck com 🎧",
+        "cue:usb4" to "Interface USB 4 canais: caixa em 1/2, fone em 3/4 (se tiver uma)",
+        "midi:learn" to "Controlador MIDI (USB/Bluetooth): LEARN de PLAY e de um fader (se tiver um)",
+        "dj:key" to "Tom (Camelot) aparece no deck após ANALISAR TUDO",
+        "dj:loop" to "LOOP de pack entra no compasso do deck",
+        "studio:remix" to "Estúdio: stems separados, MUTE/SOLO e trocar bateria em sincronia",
     )
 
     fun questionsFor(mode: LabMode): List<LabQuestion> = when (mode) {
@@ -198,6 +204,10 @@ object LabProtocol {
             LabStep("dj_selftest", "Autoteste do motor no aparelho",
                 "Roda no processador do celular, fora do áudio ao vivo: análise de BPM, precisão de posição, SYNC, EQ, crossfader, " +
                     "os ${com.fxstudio.app.state.DjFx.CURATED.size} efeitos do DJ em deck e master, quantize do sampler, gravação e folga de CPU.",
+                automatic = true),
+            LabStep("studio_selftest", "Autoteste 1.4: pré-escuta, tom, stems, Remix e loops",
+                "Roda no processador do celular, fora do áudio ao vivo: isolamento do fone (CUE), detecção de tom, velocidade e exatidão da " +
+                    "separação em 4 stems, Remix com key lock e efeitos (pior callback), loops na grade do deck e os 154 sons de fábrica.",
                 automatic = true),
             LabStep("dj_live", "Sessão ao vivo de 30 s",
                 "Toca os DOIS decks ao mesmo tempo (com SYNC se houver BPM), efeitos em cada deck e no master, pads do sampler e grava a saída. " +

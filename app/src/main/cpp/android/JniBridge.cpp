@@ -557,3 +557,14 @@ FX_JNI(void, nativeRemixState)(JNIEnv* env, jobject, jdoubleArray out) {
     double tmp[6] = {(double)((s.loaded ? 1 : 0) | (s.stems ? 2 : 0) | (s.playing ? 4 : 0)), s.position, s.length, s.rate, s.peak, 0.0};
     env->SetDoubleArrayRegion(out, 0, std::min<jsize>(env->GetArrayLength(out), 6), tmp);
 }
+
+#include "../dsp/StudioSelfTest.h"
+// [cueIsolationDb, keyFound, keyExpected, keyMs, stemRealtime, stemSumErrorLsb, remixRealtime, remixWorstUs,
+//  loopPhaseErrorMs, soundsRendered, soundsBad, soundsMs, elapsedMs]
+FX_JNI(void, nativeStudioSelfTest)(JNIEnv* env, jobject, jdoubleArray out) {
+    fx::StudioSelfTestResult r;
+    fx::runStudioSelfTest(r);
+    double t[13] = {r.cueIsolationDb, (double)r.keyFound, (double)r.keyExpected, r.keyMs, r.stemRealtime, (double)r.stemSumErrorLsb,
+                    r.remixRealtime, r.remixWorstUs, r.loopPhaseErrorMs, (double)r.soundsRendered, (double)r.soundsBad, r.soundsMs, r.elapsedMs};
+    env->SetDoubleArrayRegion(out, 0, std::min<jsize>(env->GetArrayLength(out), 13), t);
+}

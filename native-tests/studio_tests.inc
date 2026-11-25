@@ -4,6 +4,7 @@
 #include "../app/src/main/cpp/dsp/SoundFactory.h"
 #include "../app/src/main/cpp/dsp/StemSeparator.h"
 #include "../app/src/main/cpp/dsp/StudioIo.h"
+#include "../app/src/main/cpp/dsp/StudioSelfTest.h"
 
 namespace studiotest {
 using D = DjEngine;
@@ -456,6 +457,21 @@ static void testStudioFiles() {
     std::ifstream gone(pp[0]);
     CHECK(!gone.good(), "cancelled separation removes the partial files");
     mix->release();
+}
+
+static void testStudioSelfTest() {
+    StudioSelfTestResult r;
+    runStudioSelfTest(r);
+    std::printf("  self-test: cue isolation %.1f dB, key %d (expected %d) in %.0f ms, stems %.1fx real time (sum err %d LSB),\n"
+                "             remix %.1fx real time worst %.0f us, loop phase %.2f ms, %d sounds (%d bad) in %.0f ms, total %.0f ms\n",
+                r.cueIsolationDb, r.keyFound, r.keyExpected, r.keyMs, r.stemRealtime, r.stemSumErrorLsb, r.remixRealtime, r.remixWorstUs,
+                r.loopPhaseErrorMs, r.soundsRendered, r.soundsBad, r.soundsMs, r.elapsedMs);
+    CHECK(r.cueIsolationDb < -60.0, "cue bus isolated from the master deck");
+    CHECK(r.keyFound == r.keyExpected, "self-test key found");
+    CHECK(r.stemSumErrorLsb <= 3 && r.stemRealtime > 2.0, "self-test stems exact and fast enough");
+    CHECK(r.remixRealtime > 4.0, "self-test remix real-time margin");
+    CHECK(r.loopPhaseErrorMs < 1.0, "self-test loop phase (%.3f ms)", r.loopPhaseErrorMs);
+    CHECK(r.soundsBad == 0 && r.soundsRendered == (int)SoundGenre::Count * (int)SoundType::Count, "self-test sounds");
 }
 
 }  // namespace studiotest

@@ -61,6 +61,8 @@ object VerdictRules {
             need(a["q_heat"] == Answer.NO, "aquecimento ou lentidão após uso prolongado")
             val lat = step("latency")
             need(lat == Verdict.INFO || lat == Verdict.PASS, "a latência não foi medida")
+            val st = step("studio_selftest")
+            need(st == Verdict.PASS || st == Verdict.WARN, "o autoteste 1.4 (pré-escuta, tom, stems, Remix, loops) não passou (ou não foi executado)")
             for ((id, why) in listOf("dj_selftest" to "o autoteste do motor", "dj_live" to "a sessão ao vivo de 30 s", "route" to "a troca de rota",
                     "dj_background" to "o segundo plano", "dj_screen_off" to "a tela apagada", "interruption" to "as interrupções",
                     "dj_soak" to "a sessão longa")) need(step(id) == Verdict.PASS, "$why não passou (ou não foi executado)")

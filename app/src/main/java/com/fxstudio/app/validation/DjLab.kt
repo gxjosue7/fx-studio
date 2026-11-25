@@ -135,6 +135,39 @@ class DjLab(
         else StepResult("dj_selftest", Verdict.FAIL, problems.joinToString("; "), d)
     }
 
+    // ------------------------------------------------------------------ 1.4: cue, key, stems, remix, loops
+    suspend fun studioSelfTest(): StepResult {
+        if (!NativeEngine.loaded) return StepResult("studio_selftest", Verdict.SKIPPED, "Biblioteca nativa indisponível")
+        val o = DoubleArray(13)
+        withContext(Dispatchers.Default) { NativeEngine.nativeStudioSelfTest(o) }
+        val d = linkedMapOf(
+            "pre_escuta_isolamento_db" to "%.1f (deck do master dentro do fone)".format(o[0]),
+            "tom_detectado" to "${com.fxstudio.app.state.DjKeys.name(o[1].toInt())} (esperado ${com.fxstudio.app.state.DjKeys.name(o[2].toInt())}) em %.0f ms".format(o[3]),
+            "stems_velocidade" to "%.1fx tempo real (faixa de 5 min ≈ %.0f s)".format(o[4], if (o[4] > 0) 300.0 / o[4] else -1.0),
+            "stems_soma_erro_lsb" to "%.0f".format(o[5]),
+            "remix_4stems_keylock_fx" to "%.1fx tempo real, pior callback %.0f us (orçamento ~4000 us)".format(o[6], o[7]),
+            "loop_fase_erro_ms" to "%.3f".format(o[8]),
+            "sons_de_fabrica" to "%.0f gerados (%.0f com problema) em %.0f ms".format(o[9], o[10], o[11]),
+            "duracao_ms" to "%.0f".format(o[12]),
+        )
+        val problems = mutableListOf<String>()
+        val warnings = mutableListOf<String>()
+        if (o[0] > -60.0) problems += "a pré-escuta vaza o master"
+        if (o[1] != o[2]) problems += "detecção de tom errada"
+        if (o[5] > 3.0) problems += "stems não somam a faixa"
+        if (o[4] < 1.0) problems += "separação mais lenta que o tempo real"
+        else if (o[4] < 3.0) warnings += "separação lenta (%.1fx tempo real)".format(o[4])
+        if (o[6] < 2.0) problems += "Remix sem folga de CPU"
+        if (o[7] > 2000.0) warnings += "pior callback do Remix com key lock alto (%.0f us): use sem KEY LOCK se houver falhas".format(o[7])
+        if (o[8] >= 2.0) problems += "loop fora da grade do deck"
+        if (o[10] > 0) problems += "sons de fábrica com problema"
+        return when {
+            problems.isNotEmpty() -> StepResult("studio_selftest", Verdict.FAIL, problems.joinToString("; "), d)
+            warnings.isNotEmpty() -> StepResult("studio_selftest", Verdict.WARN, warnings.joinToString("; "), d)
+            else -> StepResult("studio_selftest", Verdict.PASS, "Pré-escuta, tom, stems, Remix e loops corretos neste aparelho (stems %.1fx tempo real).".format(o[4]), d)
+        }
+    }
+
     // ------------------------------------------------------------------ live session
     suspend fun live(): StepResult {
         if (!ensureEngine()) return StepResult("dj_live", Verdict.FAIL, "Não foi possível ligar o motor do DJ (foco de áudio ocupado?).")
