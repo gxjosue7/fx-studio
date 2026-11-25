@@ -34,6 +34,8 @@ static_assert(sizeof(Header) <= DjTrack::kHeaderBytes, "header too large");
 
 #ifdef _WIN32
 // Desktop (Windows) build: same file format and lifetime, mapped with CreateFileMapping.
+// Every handle shares read, write and delete: a deck keeps its cache open for writing while the
+// Studio (or the other deck) opens the same file, and the finished cache is renamed while open.
 namespace {
 std::wstring widen(const char* p) { return utf8ToWide(p); }
 void* mapFile(HANDLE f, size_t bytes, bool writable, HANDLE& mapping) {
@@ -48,7 +50,7 @@ void* mapFile(HANDLE f, size_t bytes, bool writable, HANDLE& mapping) {
 
 DjTrack* DjTrack::create(const char* path, float sampleRate, int64_t capacityFrames) {
     if (!path || capacityFrames <= 0 || !(sampleRate >= 8000.0f && sampleRate <= 192000.0f)) return nullptr;
-    HANDLE f = CreateFileW(widen(path).c_str(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_DELETE, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    HANDLE f = CreateFileW(widen(path).c_str(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (f == INVALID_HANDLE_VALUE) return nullptr;
     const size_t bytes = (size_t)kHeaderBytes + (size_t)capacityFrames * 2 * sizeof(int16_t);
     HANDLE mapping = nullptr;
@@ -69,7 +71,7 @@ DjTrack* DjTrack::create(const char* path, float sampleRate, int64_t capacityFra
 
 DjTrack* DjTrack::open(const char* path) {
     if (!path) return nullptr;
-    HANDLE f = CreateFileW(widen(path).c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    HANDLE f = CreateFileW(widen(path).c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (f == INVALID_HANDLE_VALUE) return nullptr;
     LARGE_INTEGER size {};
     Header h {};
