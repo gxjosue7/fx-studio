@@ -472,6 +472,10 @@ static void testStudioSelfTest() {
     CHECK(r.remixRealtime > 4.0, "self-test remix real-time margin");
     CHECK(r.loopPhaseErrorMs < 1.0, "self-test loop phase (%.3f ms)", r.loopPhaseErrorMs);
     CHECK(r.soundsBad == 0 && r.soundsRendered == (int)SoundGenre::Count * (int)SoundType::Count, "self-test sounds");
+    std::printf("  self-test 1.5: %d sound FX (%d bad) in %.0f ms, sampler 16 voices worst %.0f us, brake %d, echo out %d\n",
+                r.sfxRendered, r.sfxBad, r.sfxRenderMs, r.sfxWorstUs, r.brakeOk, r.echoOutOk);
+    CHECK(r.sfxBad == 0 && r.sfxRendered >= 60, "self-test sound FX");
+    CHECK(r.brakeOk && r.echoOutOk, "self-test brake and echo out");
 }
 
 }  // namespace studiotest

@@ -17,6 +17,10 @@ struct StudioSelfTestResult {
     double loopPhaseErrorMs = 999;
     int soundsRendered = 0, soundsBad = 0;
     double soundsMs = 0;
+    // 1.5: DJ Sound FX + performance effects
+    int sfxRendered = 0, sfxBad = 0;
+    double sfxRenderMs = 0, sfxWorstUs = 1e9;
+    bool brakeOk = false, echoOutOk = false;
     double elapsedMs = 0;
 };
 

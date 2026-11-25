@@ -68,6 +68,22 @@ class FakeStudioBridge : StudioBridge {
     override fun remixLoad(mix: Long, stems: LongArray?) { remixLoads += mix to stems }
     override fun remixSet(id: Int, stem: Int, value: Float, value2: Double) { remixSets += Triple(id, stem, value) }
     override fun remixPlay(on: Boolean) { playing = on }
+    // Sound FX
+    var sfxCatalogText = "whip_crack|Chicote|whips_impacts|0\nsiren_police|Sirene policial|sirens_calls|0\nsnare_roll_2|Snare roll|transitions|2\n"
+    val sfxLoads = HashMap<Int, Int>()          // pad -> frames (0 = cleared)
+    val sfxPads = HashMap<Int, List<Any>>()
+    val sfxTriggers = mutableListOf<Int>()
+    var sfxStops = 0
+    val sfxFlags = FloatArray(33)
+    override fun sfxCatalog() = sfxCatalogText
+    override fun renderSfx(id: String, sampleRate: Float) = FloatArray(4800 * 2) { 0.3f }
+    override fun sfxLoad(pad: Int, data: FloatArray?, frames: Int, sampleRate: Float, beats: Float) { sfxLoads[pad] = if (data == null) 0 else frames }
+    override fun sfxPad(pad: Int, mode: Int, quant: Int, gainDb: Float, pitch: Float, length: Float, reverb: Float, delay: Float, choke: Int) {
+        sfxPads[pad] = listOf(mode, quant, gainDb, pitch, length, reverb, delay, choke)
+    }
+    override fun sfxTrigger(pad: Int) { sfxTriggers += pad }
+    override fun sfxStopAll() { sfxStops++ }
+    override fun sfxState(out: FloatArray) { sfxFlags.copyInto(out) }
     fun last(id: Int, stem: Int = 0): Float? = remixSets.lastOrNull { it.first == id && it.second == stem }?.third
 }
 

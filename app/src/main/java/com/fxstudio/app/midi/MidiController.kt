@@ -33,7 +33,10 @@ class MidiController(
     /** Runs a block on the main thread (immediate in tests). */
     private val post: (() -> Unit) -> Unit = { it() },
     private val samplerPad: (Int, Boolean) -> Unit = { _, _ -> },
+    /** DJ Sound FX pad pressed (true) / released (false); index -1 = stop all. */
+    private val sfxPad: (Int, Boolean) -> Unit = { _, _ -> },
 ) {
+    private val heldPerf = HashMap<Pair<Int, Int>, Int>()
     private val mapper = MidiMapper(initial) { t -> currentValue(t) }
     private val parsers = HashMap<String, MidiParser>()
     private val _map = MutableStateFlow(initial)
@@ -104,6 +107,10 @@ class MidiController(
             MidiAction.LOOP_EXIT -> if (on) dj.loopExit(d)
             MidiAction.FX_TOGGLE -> if (on) dj.fxSlot(d, t.index).let { s -> dj.setFxEnabled(d, t.index, !s.enabled) }
             MidiAction.FX_PAD -> if (on) dj.quickFx(d, dj.quickFxId(d, t.index))
+            MidiAction.PERF_PAD -> if (on) { val id = dj.perfPad(d, t.index); heldPerf[d to t.index] = id; dj.perfDown(d, id) }
+                else heldPerf.remove(d to t.index)?.let { dj.perfUp(d, it) }
+            MidiAction.SFX_PAD -> sfxPad(t.index, on)
+            MidiAction.SFX_STOP -> if (on) sfxPad(-1, true)
             MidiAction.JOG_TOUCH -> dj.jogTouch(d, on)
             MidiAction.JOG -> dj.jogMove(d, c.value / jogTicksPerRev.toDouble())
             MidiAction.PITCH -> dj.setPitch(d, (c.value * 2f - 1f) * dj.state.value.decks[d].pitchRange)

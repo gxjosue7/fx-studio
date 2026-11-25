@@ -403,7 +403,7 @@ FX_JNI(void, nativeDjCollect)(JNIEnv*, jobject) { FxEngine::instance().dj().coll
 FX_JNI(void, nativeDjState)(JNIEnv* env, jobject, jint deck, jdoubleArray out) {
     auto& dj = FxEngine::instance().dj();
     const auto st = dj.deckState(deck);
-    double tmp[22];
+    double tmp[25];
     tmp[0] = st.position; tmp[1] = st.length;
     tmp[2] = (st.loaded ? 1 : 0) | (st.playing ? 2 : 0) | (st.complete ? 4 : 0) | (st.scratching ? 8 : 0) | (st.loopActive ? 16 : 0) |
              (st.buffering ? 32 : 0) | (st.synced ? 64 : 0) | (st.rolling ? 128 : 0) | (st.reverse ? 256 : 0);
@@ -411,7 +411,8 @@ FX_JNI(void, nativeDjState)(JNIEnv* env, jobject, jint deck, jdoubleArray out) {
     tmp[9] = dj.masterPeak();
     for (int i = 0; i < 8; ++i) tmp[10 + i] = st.hotCues[i];
     tmp[18] = st.beat; tmp[19] = st.effPitch; tmp[20] = st.slip; tmp[21] = st.phaseError;
-    const jsize n = std::min<jsize>(env->GetArrayLength(out), 22);
+    tmp[22] = st.motion + 1; tmp[23] = (double)st.perfPost; tmp[24] = st.tail ? 1.0 : 0.0;
+    const jsize n = std::min<jsize>(env->GetArrayLength(out), 25);
     env->SetDoubleArrayRegion(out, 0, n, tmp);
 }
 
@@ -564,7 +565,56 @@ FX_JNI(void, nativeRemixState)(JNIEnv* env, jobject, jdoubleArray out) {
 FX_JNI(void, nativeStudioSelfTest)(JNIEnv* env, jobject, jdoubleArray out) {
     fx::StudioSelfTestResult r;
     fx::runStudioSelfTest(r);
-    double t[13] = {r.cueIsolationDb, (double)r.keyFound, (double)r.keyExpected, r.keyMs, r.stemRealtime, (double)r.stemSumErrorLsb,
-                    r.remixRealtime, r.remixWorstUs, r.loopPhaseErrorMs, (double)r.soundsRendered, (double)r.soundsBad, r.soundsMs, r.elapsedMs};
-    env->SetDoubleArrayRegion(out, 0, std::min<jsize>(env->GetArrayLength(out), 13), t);
+    double t[19] = {r.cueIsolationDb, (double)r.keyFound, (double)r.keyExpected, r.keyMs, r.stemRealtime, (double)r.stemSumErrorLsb,
+                    r.remixRealtime, r.remixWorstUs, r.loopPhaseErrorMs, (double)r.soundsRendered, (double)r.soundsBad, r.soundsMs, r.elapsedMs,
+                    (double)r.sfxRendered, (double)r.sfxBad, r.sfxRenderMs, r.sfxWorstUs, r.brakeOk ? 1.0 : 0.0, r.echoOutOk ? 1.0 : 0.0};
+    env->SetDoubleArrayRegion(out, 0, std::min<jsize>(env->GetArrayLength(out), 19), t);
+}
+
+
+// ================================================================ DJ Sound FX sampler
+#include "../dsp/SfxFactory.h"
+// "id|name|category|beats" per line
+FX_JNI(jstring, nativeSfxCatalog)(JNIEnv* env, jobject) {
+    std::string s;
+    for (const auto& c : fx::sfxCatalog()) { s += c.id; s += '|'; s += c.name; s += '|'; s += c.category; s += '|'; s += std::to_string(c.beats); s += '\n'; }
+    return env->NewStringUTF(s.c_str());
+}
+FX_JNI(jfloatArray, nativeSfxRender)(JNIEnv* env, jobject, jstring id, jfloat sampleRate) {
+    const char* p = env->GetStringUTFChars(id, nullptr);
+    std::vector<float> out;
+    float beats = 0.0f;
+    const int frames = fx::renderSfx(p, sampleRate > 8000.0f ? sampleRate : 48000.0f, out, beats);
+    env->ReleaseStringUTFChars(id, p);
+    jfloatArray a = env->NewFloatArray((jsize)(frames * 2));
+    if (a && frames > 0) env->SetFloatArrayRegion(a, 0, (jsize)(frames * 2), out.data());
+    return a;
+}
+FX_JNI(void, nativeSfxLoad)(JNIEnv* env, jobject, jint pad, jfloatArray data, jint frames, jfloat sampleRate, jfloat beats) {
+    auto& sx = FxEngine::instance().dj().sfx();
+    if (!data || frames <= 0) { sx.setSample(pad, nullptr); return; }
+    const jsize n = env->GetArrayLength(data);
+    if (n < frames * 2) return;
+    std::vector<float> v((size_t)n);
+    env->GetFloatArrayRegion(data, 0, n, v.data());
+    sx.setSample(pad, fx::SfxPlayer::makeSample(v.data(), frames, sampleRate, beats));
+}
+FX_JNI(void, nativeSfxPad)(JNIEnv*, jobject, jint pad, jint mode, jint quant, jfloat gainDb, jfloat pitch, jfloat length, jfloat reverb, jfloat delay, jint choke) {
+    FxEngine::instance().dj().sfx().setPad(pad, mode, quant, gainDb, pitch, length, reverb, delay, choke);
+}
+FX_JNI(void, nativeSfxTrigger)(JNIEnv*, jobject, jint pad) { FxEngine::instance().dj().sfx().trigger(pad); }
+FX_JNI(void, nativeSfxRelease)(JNIEnv*, jobject, jint pad) { FxEngine::instance().dj().sfx().release(pad); }
+FX_JNI(void, nativeSfxStopAll)(JNIEnv*, jobject) { FxEngine::instance().dj().sfx().stopAll(); }
+FX_JNI(void, nativeSfxMaster)(JNIEnv*, jobject, jfloat db) { FxEngine::instance().dj().sfx().setMasterDb(db); }
+// [flags (1 loaded, 2 playing, 4 waiting, 8 toggled), level] × 16, then active voices
+FX_JNI(void, nativeSfxState)(JNIEnv* env, jobject, jfloatArray out) {
+    float t[fx::SfxPlayer::kPads * 2 + 1];
+    auto& sx = FxEngine::instance().dj().sfx();
+    for (int p = 0; p < fx::SfxPlayer::kPads; ++p) {
+        const auto st = sx.padState(p);
+        t[p * 2] = (float)((st.loaded ? 1 : 0) | (st.playing ? 2 : 0) | (st.waiting ? 4 : 0));
+        t[p * 2 + 1] = st.level;
+    }
+    t[fx::SfxPlayer::kPads * 2] = (float)sx.activeVoices();
+    env->SetFloatArrayRegion(out, 0, std::min<jsize>(env->GetArrayLength(out), fx::SfxPlayer::kPads * 2 + 1), t);
 }

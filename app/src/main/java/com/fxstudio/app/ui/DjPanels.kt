@@ -58,7 +58,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-enum class DjPanelTab(val label: String) { FX("EFEITOS"), SAMPLER("SAMPLER"), GRID("BPM · GRADE"), REC("GRAVAÇÕES"), CUE("PRÉ-ESCUTA"), MIDI("MIDI"), LOOPS("LOOPS") }
+enum class DjPanelTab(val label: String) { FX("EFEITOS"), SAMPLER("SAMPLER"), GRID("BPM · GRADE"), REC("GRAVAÇÕES"), CUE("PRÉ-ESCUTA"), MIDI("MIDI"), LOOPS("LOOPS"), SFX("SOUND FX"), PERF("PERFORMANCE") }
 
 /** Overlay panel of the DJ Mode (effects, sampler, beat grid, recordings). It swallows every touch it does not use. */
 @Composable
@@ -88,6 +88,8 @@ fun DjPanel(graph: AppGraph, actions: UiActions, tab: DjPanelTab, deck: Int, onT
                 DjPanelTab.CUE -> DjCueTab(graph)
                 DjPanelTab.MIDI -> DjMidiTab(graph, actions)
                 DjPanelTab.LOOPS -> SoundsPanel(graph, actions, forLoops = true)
+                DjPanelTab.SFX -> DjSfxTab(graph, actions)
+                DjPanelTab.PERF -> DjPerfTab(graph)
             }
         }
     }

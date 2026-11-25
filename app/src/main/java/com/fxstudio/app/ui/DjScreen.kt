@@ -82,6 +82,7 @@ import com.fxstudio.app.state.DeckLoad
 import com.fxstudio.app.state.DjController
 import com.fxstudio.app.state.DjDeckSettings
 import com.fxstudio.app.state.DjFx
+import com.fxstudio.app.state.DjPerf
 import com.fxstudio.app.state.DjRecState
 import com.fxstudio.app.state.DjLibrary
 import com.fxstudio.app.state.Waveform
@@ -110,12 +111,33 @@ object DjColors {
     val metal = Color(0xFF15181F)
 }
 
-private enum class PadMode(val label: String) { HOT_CUE("HOT"), LOOP("LOOP"), ROLL("ROLL"), JUMP("JUMP"), FX("FX"), SAMPLER("SMPL") }
+private enum class PadMode(val label: String) { HOT_CUE("HOT"), LOOP("LOOP"), ROLL("ROLL"), JUMP("JUMP"), FX("FX"), SAMPLER("SMPL"), PERF("PERF"), SFX("SFX") }
 
 /** Roll sizes (beats) of pads 1–7; pad 8 is REVERSE (censor) while held. */
 private val ROLL_PADS = doubleArrayOf(0.0625, 0.125, 0.25, 0.5, 1.0, 2.0, 4.0)
 
 /** BPM text of a deck and its tag: "≈" uncertain, "~" variable tempo, "M" manual. */
+private fun perfColor(f: DjPerf.Family?): Color = when (f) {
+    DjPerf.Family.BRAKE -> Color(0xFFF43F5E)
+    DjPerf.Family.SPIN -> Color(0xFFFB923C)
+    DjPerf.Family.PITCH -> Color(0xFFFBBF24)
+    DjPerf.Family.OUT -> Color(0xFF38D9FF)
+    DjPerf.Family.FILTER -> Color(0xFF8B5CF6)
+    DjPerf.Family.TEXTURE -> Color(0xFF34D399)
+    null -> Fx.TextFaint
+}
+
+internal fun sfxColor(category: String): Color = when (category) {
+    "whips_impacts" -> Color(0xFFF43F5E)
+    "mechanical" -> Color(0xFF94A3B8)
+    "sirens_calls" -> Color(0xFF38D9FF)
+    "automotive" -> Color(0xFFFB923C)
+    "electronic" -> Color(0xFF8B5CF6)
+    "transitions" -> Color(0xFF34D399)
+    "funk" -> Color(0xFFFBBF24)
+    else -> Color(0xFFE879F9)
+}
+
 private fun bpmText(dj: DjController, d: Int, load: DeckLoad): Pair<String, String> {
     val bpm = dj.deckBpm(d)
     val e = dj.entry(load.trackId)
@@ -591,7 +613,12 @@ private fun PerformancePad(graph: AppGraph, d: Int, i: Int, mode: PadMode, shift
     val drumState by graph.drums.state.collectAsState()
     val drumPoll = graph.drumPoll.collectAsState()
     val samplerPad = i + if (shift) 8 else 0
-    val lit by remember(d, i, mode, samplerPad) {
+    val sfxLive by graph.sfx.live.collectAsState()
+    val sfxBanks by graph.sfx.state.collectAsState()
+    val sfxIdx = d * 8 + i  // deck A = SFX pads 1–8, deck B = 9–16: the 16 pads in view at once
+    val perfId = if (mode == PadMode.PERF) dj.perfPad(d, samplerPad) else -1
+    var pressedPerf by remember { mutableStateOf(-1) }
+    val lit by remember(d, i, mode, samplerPad, perfId) {
         derivedStateOf {
             val l = live.value[d]
             when (mode) {
@@ -604,9 +631,14 @@ private fun PerformancePad(graph: AppGraph, d: Int, i: Int, mode: PadMode, shift
                 PadMode.JUMP -> false
                 PadMode.FX -> false
                 PadMode.SAMPLER -> (drumPoll.value.levels.getOrNull(samplerPad) ?: 0f) > 0.02f
+                PadMode.PERF -> l.perfActive(perfId) || (perfId in 17..20 && l.tail)
+                PadMode.SFX -> false
             }
         }
     }
+    val sfxPad = if (mode == PadMode.SFX) sfxBanks.banks.firstOrNull { it.id == sfxBanks.current }?.pads?.getOrNull(sfxIdx) else null
+    val sfxItem = sfxPad?.sound?.let { graph.sounds.item(it) }
+    val sfxOn = mode == PadMode.SFX && sfxLive.getOrNull(sfxIdx)?.let { it.playing || it.waiting } == true
     val fxId = if (mode == PadMode.FX) dj.quickFxId(d, i) else ""
     val fxOn = mode == PadMode.FX && dj.quickFxActive(d, fxId) && djState.fx.isNotEmpty()
     var fxMenu by remember { mutableStateOf(false) }
@@ -618,6 +650,8 @@ private fun PerformancePad(graph: AppGraph, d: Int, i: Int, mode: PadMode, shift
         PadMode.JUMP -> Fx.Violet
         PadMode.FX -> DjColors.pads[5]
         PadMode.SAMPLER -> if (kitPad == null) Fx.TextFaint else DjColors.pads[(samplerPad + 3) % 8]
+        PadMode.PERF -> perfColor(DjPerf.def(perfId)?.family)
+        PadMode.SFX -> if (sfxItem == null) Fx.TextFaint else sfxColor(sfxItem.sfx?.let { graph.sounds.item(sfxPad?.sound)?.tags?.lastOrNull() } ?: "user")
     }
     val label = when (mode) {
         PadMode.HOT_CUE -> "${'A' + i}"
@@ -626,8 +660,10 @@ private fun PerformancePad(graph: AppGraph, d: Int, i: Int, mode: PadMode, shift
         PadMode.JUMP -> JUMP_PADS[i].let { (if (it < 0) "◀" else "▶") + abs(it).toInt() }
         PadMode.FX -> dj.quickFxLabel(fxId)
         PadMode.SAMPLER -> kitPad?.let { graph.drums.displayName(it).take(7).uppercase() } ?: "—"
+        PadMode.PERF -> DjPerf.def(perfId)?.short ?: "—"
+        PadMode.SFX -> sfxItem?.name?.uppercase()?.take(9) ?: "—"
     }
-    val on = lit || fxOn
+    val on = lit || fxOn || sfxOn
     PressKey(
         onDown = {
             haptics.tick()
@@ -638,12 +674,16 @@ private fun PerformancePad(graph: AppGraph, d: Int, i: Int, mode: PadMode, shift
                 PadMode.JUMP -> dj.beatJump(d, JUMP_PADS[i])
                 PadMode.FX -> if (shiftNow) fxMenu = true else dj.quickFx(d, fxId)  // SHIFT + pad: choose the effect
                 PadMode.SAMPLER -> if (kitPad != null) graph.drums.trigger(samplerPad, 1f)
+                PadMode.PERF -> { pressedPerf = perfId; dj.perfDown(d, perfId) }
+                PadMode.SFX -> if (shiftNow) graph.sfx.stopAll() else graph.sfx.trigger(sfxIdx)  // SHIFT + SFX pad = STOP ALL
             }
         },
         onUp = {  // momentary modes end on release (always, even if the finger slid off)
             when (mode) {
                 PadMode.ROLL -> if (i == 7) dj.reverse(d, false) else dj.rollEnd(d)
                 PadMode.SAMPLER -> if (kitPad != null) graph.drums.release(samplerPad)
+                PadMode.PERF -> if (pressedPerf >= 0) { dj.perfUp(d, pressedPerf); pressedPerf = -1 }
+                PadMode.SFX -> graph.sfx.release(sfxIdx)
                 else -> {}
             }
         },
@@ -652,7 +692,7 @@ private fun PerformancePad(graph: AppGraph, d: Int, i: Int, mode: PadMode, shift
             .border(1.dp, base.copy(alpha = if (on) 1f else 0.45f), RoundedCornerShape(5.dp))
             .testTag("dj_pad_${d}_$i"),
     ) {
-        Text(label, color = if (on) Color.Black else base.copy(alpha = 0.9f), fontSize = if (mode == PadMode.SAMPLER || mode == PadMode.FX) 8.sp else 10.sp,
+        Text(label, color = if (on) Color.Black else base.copy(alpha = 0.9f), fontSize = if (mode == PadMode.SAMPLER || mode == PadMode.FX || mode == PadMode.PERF || mode == PadMode.SFX) 7.5.sp else 10.sp,
             fontWeight = FontWeight.Bold, maxLines = 1)
         if (mode == PadMode.FX) {
             androidx.compose.material3.DropdownMenu(fxMenu, onDismissRequest = { fxMenu = false }, modifier = Modifier.testTag("dj_fx_menu_${d}_$i")) {

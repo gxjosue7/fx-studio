@@ -100,6 +100,10 @@ data class DjState(
     val fx: List<DjFxSlot> = List(6) { DjFxSlot() },
     val sampler: DjSamplerSettings = DjSamplerSettings(),
     val cue: DjCueSettings = DjCueSettings(),
+    /** Performance effects on the 16 PERF pads of each deck ([DjPerf] ids); empty / missing = [DjPerf.DEFAULT_PADS]. */
+    val perfPads: List<List<Int>> = emptyList(),
+    /** HOLD effects stay on after the finger leaves (press again to stop). */
+    val perfLatch: Boolean = false,
     /** Effects on the 8 FX pads of each deck (effect ids); empty / missing = the defaults of [DjFx.QUICK]. */
     val quickFx: List<List<String>> = emptyList(),
 )
@@ -164,9 +168,16 @@ data class DeckLive(
     val synced: Boolean = false,
     val rolling: Boolean = false,
     val reverse: Boolean = false,
+    /** Running motion performance effect ([DjPerf] id), -1 = none. */
+    val motion: Int = -1,
+    /** Bit k = post performance effect [DjPerf.GATE_8] + k is on. */
+    val perfPost: Int = 0,
+    /** An echo / reverb OUT tail is ringing. */
+    val tail: Boolean = false,
 ) {
+    fun perfActive(id: Int): Boolean = motion == id || (id >= DjPerf.GATE_8 && (perfPost shr (id - DjPerf.GATE_8)) and 1 != 0)
     companion object {
-        const val SIZE = 22
+        const val SIZE = 25
         fun from(a: DoubleArray): DeckLive {
             if (a.size < 18) return DeckLive()
             val f = a[2].toInt()
@@ -177,7 +188,10 @@ data class DeckLive(
                 effPitch = if (ext) a[19].toFloat() else 0f,
                 slip = if (ext && a[20] >= 0.0) a[20] else null,
                 phaseError = if (ext) a[21].toFloat() else 0f,
-                synced = f and 64 != 0, rolling = f and 128 != 0, reverse = f and 256 != 0)
+                synced = f and 64 != 0, rolling = f and 128 != 0, reverse = f and 256 != 0,
+                motion = if (a.size >= 25) a[22].toInt() - 1 else -1,
+                perfPost = if (a.size >= 25) a[23].toInt() else 0,
+                tail = a.size >= 25 && a[24] > 0.5)
         }
     }
 }
@@ -212,7 +226,7 @@ object DjCmd {
     const val PLAY = 0; const val PAUSE = 1; const val PLAY_PAUSE = 2; const val CUE_DOWN = 3; const val CUE_UP = 4; const val SEEK = 5
     const val HOT_SET = 6; const val HOT_JUMP = 7; const val HOT_DELETE = 8; const val LOOP_IN = 9; const val LOOP_OUT = 10
     const val LOOP_EXIT = 11; const val RELOOP = 12; const val AUTO_LOOP = 13; const val BEAT_JUMP = 14; const val JOG_TOUCH = 15
-    const val JOG_MOVE = 16; const val SET_CUE = 17; const val ROLL_START = 18; const val ROLL_END = 19; const val REVERSE = 20
+    const val JOG_MOVE = 16; const val SET_CUE = 17; const val ROLL_START = 18; const val ROLL_END = 19; const val REVERSE = 20; const val PERF = 21
 }
 
 /** Deck parameters (must match DjEngine::DeckParam) and globals. */

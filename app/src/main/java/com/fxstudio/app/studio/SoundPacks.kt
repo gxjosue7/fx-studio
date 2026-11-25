@@ -33,9 +33,11 @@ enum class SoundKind(val label: String, val loop: Boolean, val category: Categor
     IMPACT("Impact", false, Category.FX),
     TRANSITION("Transição", false, Category.FX),
     FX_SHOT("FX", false, Category.FX),
-    PERC_LOOP("Loop de percussão", true, Category.LOOPS);
+    PERC_LOOP("Loop de percussão", true, Category.LOOPS),
+    /** DJ Sound FX (whips, sirens, horns, calls, impacts…): rendered by the native SfxFactory, not by SoundFactory. */
+    SFX("Sound FX", false, Category.SFX);
 
-    enum class Category(val label: String) { LOOPS("Loops"), ONE_SHOTS("One-shots"), FX("FX e transições") }
+    enum class Category(val label: String) { LOOPS("Loops"), ONE_SHOTS("One-shots"), FX("FX e transições"), SFX("Sound FX DJ") }
 }
 
 /** Where a pack comes from. OFFICIAL is reserved for future packs installed from a manifest. */
@@ -58,6 +60,10 @@ data class SoundItem(
     val file: String? = null,
     val durationS: Float = 0f,
     val tags: List<String> = emptyList(),
+    /** Factory DJ Sound FX id (native SfxFactory); null for other sounds. */
+    val sfx: String? = null,
+    /** Beat-synced length of a Sound FX (0 = free). */
+    val sfxBeats: Float = 0f,
 ) {
     val soundKind: SoundKind? get() = runCatching { SoundKind.valueOf(kind) }.getOrNull()
     val packGenre: PackGenre? get() = runCatching { PackGenre.valueOf(genre) }.getOrNull()
@@ -115,6 +121,34 @@ object FactoryPacks {
     }
 }
 
+/** One DJ Sound FX of the native catalog. */
+data class SfxEntry(val id: String, val name: String, val category: String, val beats: Float) {
+    companion object {
+        fun parse(text: String): List<SfxEntry> = text.lineSequence().mapNotNull { l ->
+            val p = l.split('|')
+            if (p.size < 4 || p[0].isBlank()) null else SfxEntry(p[0], p[1], p[2], p[3].toFloatOrNull() ?: 0f)
+        }.toList()
+        val CATEGORY_LABELS = linkedMapOf(
+            "whips_impacts" to "Chicotes e impactos", "mechanical" to "Mecânicos e ação", "sirens_calls" to "Sirenes e chamadas",
+            "automotive" to "Automotivos", "electronic" to "Eletrônicos", "transitions" to "Transições", "funk" to "Funk brasileiro",
+        )
+    }
+}
+
+/** DJ Sound FX packs (one per category), built from the native catalog. Item id = "sfx_<id>". */
+object SfxPacks {
+    const val LICENSE = "Sons sintetizados pelo FX Studio (sem samples de terceiros). Livres para usar nas suas apresentações e mixagens."
+    fun itemId(sfx: String) = "sfx_$sfx"
+    fun build(catalog: List<SfxEntry>): List<SoundPack> = SfxEntry.CATEGORY_LABELS.map { (cat, label) ->
+        val pid = "sfx_pack_$cat"
+        SoundPack(pid, "DJ FX · $label", PackOrigin.FACTORY, 1, LICENSE, "FX Studio", catalog.filter { it.category == cat }.map { e ->
+            SoundItem(itemId(e.id), pid, e.name, genre = "", kind = SoundKind.SFX.name, bpm = if (e.beats > 0f) 128f else 0f,
+                bars = 1, sfx = e.id, sfxBeats = e.beats, durationS = if (e.beats > 0f) e.beats * 60f / 128f else 0f,
+                tags = listOf("sfx", label.lowercase(), cat))
+        })
+    }.filter { it.items.isNotEmpty() }
+}
+
 /** Filters of the sound browser (pure). */
 data class SoundFilter(
     val query: String = "",
@@ -124,9 +158,12 @@ data class SoundFilter(
     val bpmMin: Float = 0f,
     val bpmMax: Float = 999f,
     val packId: String? = null,
+    /** Only these ids (favourites); null = all. */
+    val favoritesOnly: Set<String>? = null,
 ) {
     fun matches(i: SoundItem, packName: String = ""): Boolean {
         if (genre != null && i.genre != genre.name) return false
+        if (favoritesOnly != null && i.id !in favoritesOnly) return false
         if (kind != null && i.kind != kind.name) return false
         if (category != null && i.soundKind?.category != category) return false
         if (packId != null && i.packId != packId) return false

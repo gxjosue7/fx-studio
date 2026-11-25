@@ -14,6 +14,15 @@
 Não há emulador neste ambiente (sem KVM). Nenhum resultado de aparelho foi simulado.
 
 
+## 1.5.0: DJ FX (PERF) e Sound FX (SFX)
+
+| Recurso | Computador (nativo) | JVM / Robolectric | Aparelho |
+|---|---|---|---|
+| Efeitos de transporte | vinyl brake para em ~1 tempo cobrindo ~1/2 tempo de música, tom cai, silêncio depois; backspin anda para trás e volta no tempo (slip, erro < 10 ms); brake hold sustenta parado e volta no tempo; rewind cai no início do compasso; pitch drop = uma oitava e volta no tempo; start/stop parte do zero até a velocidade normal; os 17 efeitos de movimento terminam sem NaN/estouro com soltar | pads PERF enviam aperta/solta certos, deck vazio não dispara, LATCH, liga/desliga, configuração por deck salva, MIDI PERF PAD | ⏳ escuta, resposta ao toque |
+| Echo out / pós | echo out: deck pausa, eco audível depois e some (tail se desliga), próximo PLAY normal; gate 1/16 travado na grade (energia aberto/fechado > 100×); sweep down remove 5 kHz e volta ao soltar; noise sweep termina em 4 tempos | — | ⏳ |
+| Sound FX | 74 sons em 7 categorias, finitos, −1 dBFS, duração exata dos sincronizados, determinísticos; sampler: one shot, re-disparo sem empilhar, HOLD, TOGGLE em loop, quantize no compasso (±4 amostras), toque velho descartado, ≤ 16 vozes, STOP ALL < 15 ms, grupo de corte, roll de 2 tempos a 150 BPM termina no tempo 2, envio de reverb; 16 vozes + envios ~300× tempo real; **disparar sons não altera posição nem BPM do deck**; pausa geral para os sons | bancos de fábrica (8, 16 pads, todos os sons existem no catálogo nativo), SFX na biblioteca (busca, favoritos), carregar/disparar/editar/substituir som (sincronizado ganha quantize), criar/duplicar/apagar/restaurar banco, `sfx.json`, MIDI SFX PAD/STOP; telas: pads PERF e SFX nos decks, painéis SOUND FX e PERFORMANCE | ⏳ |
+| Laboratório | autoteste 1.5 (74 sons, 16 vozes: pior bloco 94 µs, brake e echo out) | regra do modo J inalterada (etapa já exigida) | ⏳ Validação › J |
+
 ## 1.4.0: pré-escuta, MIDI, tom, Sound Packs, Remix (o que foi testado e onde)
 
 | Recurso | Computador (nativo) | JVM / Robolectric | Aparelho |

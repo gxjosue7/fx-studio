@@ -636,6 +636,38 @@ class DjController(
         setFxEnabled(d, slot, true)
     }
 
+    // ================================================================ performance effects
+    /** Performance effect on PERF pad [i] (0..15) of deck [d]. */
+    fun perfPad(d: Int, i: Int): Int = _state.value.perfPads.getOrNull(d)?.getOrNull(i)?.takeIf { DjPerf.def(it) != null }
+        ?: DjPerf.DEFAULT_PADS[i.coerceIn(0, 15)]
+
+    fun setPerfPad(d: Int, i: Int, id: Int) {
+        if (d !in 0 until DECKS || i !in 0..15 || DjPerf.def(id) == null) return
+        edit { s ->
+            val all = List(DECKS) { k -> List(16) { j -> s.perfPads.getOrNull(k)?.getOrNull(j) ?: DjPerf.DEFAULT_PADS[j] } }
+            s.copy(perfPads = all.mapIndexed { k, l -> if (k == d) l.mapIndexed { j, x -> if (j == i) id else x } else l })
+        }
+    }
+
+    fun resetPerfPads(d: Int) = edit { s -> s.copy(perfPads = s.perfPads.mapIndexed { k, l -> if (k == d) emptyList() else l }) }
+    fun setPerfLatch(on: Boolean) = edit { it.copy(perfLatch = on) }
+
+    /** Pad pressed: one-shots fire, HOLD effects start (or toggle with LATCH), TOGGLE effects flip. */
+    fun perfDown(d: Int, id: Int) {
+        val def = DjPerf.def(id) ?: return
+        if (d !in 0 until DECKS) return
+        if (def.family != DjPerf.Family.FILTER && def.family != DjPerf.Family.TEXTURE && !loaded(d)) return
+        val toggles = def.kind == DjPerf.Kind.TOGGLE || (def.kind == DjPerf.Kind.HOLD && _state.value.perfLatch)
+        if (toggles && fresh(d).perfActive(id)) { bridge.command(d, DjCmd.PERF, id, 0.0); return }
+        bridge.command(d, DjCmd.PERF, id, 1.0)
+    }
+
+    /** Pad released: HOLD effects end (unless latched). */
+    fun perfUp(d: Int, id: Int) {
+        val def = DjPerf.def(id) ?: return
+        if (def.kind == DjPerf.Kind.HOLD && !_state.value.perfLatch) bridge.command(d, DjCmd.PERF, id, 0.0)
+    }
+
     /** Effect id on FX pad [i] of deck [d] (the user's choice, else the default list). */
     fun quickFxId(d: Int, i: Int): String =
         _state.value.quickFx.getOrNull(d)?.getOrNull(i)?.takeIf { fxCatalog?.def(it) != null } ?: DjFx.QUICK[i.coerceIn(0, DjFx.QUICK.size - 1)].first

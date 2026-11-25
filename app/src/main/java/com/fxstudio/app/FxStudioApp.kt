@@ -216,6 +216,7 @@ class AppGraph(
         ports = midiPortsOverride ?: AndroidMidi(app) { dev, b, o, n -> midiRef?.onBytes(dev, b, o, n) },
         post = { block -> mainHandler.post(block) },
         samplerPad = { pad, on -> if (on) drumBridge.trigger(pad, 1f) else drumBridge.release(pad) },
+        sfxPad = { pad, on -> if (pad < 0) sfx.stopAll() else if (on) sfx.trigger(pad) else sfx.release(pad) },
     ).also { midiRef = it }
     // ---- Studio (Sound Packs + Remix) ----
     private val soundStore = com.fxstudio.app.studio.SoundStore(File(app.filesDir, "sounds.json"))
@@ -224,7 +225,12 @@ class AppGraph(
         previewOverride ?: com.fxstudio.app.studio.AudioTrackPreview(), scope,
         toPad = { name, audio, pad -> drums.importSample(name, audio, pad) },
         readWav = { f -> runCatching { com.fxstudio.app.audio.SampleDecoder.parseWav(f.readBytes(), com.fxstudio.app.studio.SoundLibrary.MAX_IMPORT_S) }.getOrNull() },
-        sampleRate = { status.value.sampleRate.takeIf { it > 0 } ?: 48000 })
+        sampleRate = { status.value.sampleRate.takeIf { it > 0 } ?: 48000 },
+        sfxCatalog = com.fxstudio.app.studio.SfxEntry.parse(studioBridge.sfxCatalog()))
+    /** DJ Sound FX bank (16 pads over the music), saved in sfx.json. */
+    private val sfxFile = File(app.filesDir, "sfx.json")
+    val sfx = com.fxstudio.app.studio.SfxController(studioBridge, sounds, com.fxstudio.app.studio.SfxController.load(sfxFile),
+        { s -> scope.launch(Dispatchers.IO) { com.fxstudio.app.studio.SfxController.save(sfxFile, s) } }, scope).also { it.pushAll() }
     val remix = com.fxstudio.app.studio.RemixController(studioBridge, djBridge, dj, File(app.filesDir, "stems"), RecordingExport.dir(app), scope,
         drums = object : com.fxstudio.app.studio.RemixDrums {
             override fun patterns() = drums.state.value.patterns.map { it.id to it.name }
@@ -307,7 +313,7 @@ class AppGraph(
                         if (!pads.contentEquals(_padStates.value)) _padStates.value = pads.copyOf()
                     }
                     val djActive = djVisible.value || AudioRuntime.state.value.source == SourceKind.DJ
-                    if (djActive) launch(Dispatchers.Main) { dj.poll(); djRecorder.poll()?.let { dj.showMessage(it) }; sounds.poll() }
+                    if (djActive) launch(Dispatchers.Main) { dj.poll(); djRecorder.poll()?.let { dj.showMessage(it) }; sounds.poll(); sfx.poll() }
                     val studioActive = studioVisible.value || AudioRuntime.state.value.source == SourceKind.STUDIO
                     if (studioActive) launch(Dispatchers.Main) { remix.poll(); djRecorder.poll()?.let { remix.showMessage(it) } }
                     if (!drumCatalog.isEmpty) {

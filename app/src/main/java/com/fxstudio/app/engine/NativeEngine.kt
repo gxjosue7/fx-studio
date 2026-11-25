@@ -138,6 +138,16 @@ object NativeEngine {
     external fun nativeRemixSeek(seconds: Double)
     external fun nativeRemixCollect()
     external fun nativeRemixState(out: DoubleArray)
+    // ---- DJ Sound FX sampler ----
+    external fun nativeSfxCatalog(): String
+    external fun nativeSfxRender(id: String, sampleRate: Float): FloatArray
+    external fun nativeSfxLoad(pad: Int, data: FloatArray?, frames: Int, sampleRate: Float, beats: Float)
+    external fun nativeSfxPad(pad: Int, mode: Int, quant: Int, gainDb: Float, pitch: Float, length: Float, reverb: Float, delay: Float, choke: Int)
+    external fun nativeSfxTrigger(pad: Int)
+    external fun nativeSfxRelease(pad: Int)
+    external fun nativeSfxStopAll()
+    external fun nativeSfxMaster(db: Float)
+    external fun nativeSfxState(out: FloatArray)
     /** Device self-test of 1.4 (cue, key, stems, remix, loops, sounds); 13 values, see JniBridge.cpp. */
     external fun nativeStudioSelfTest(out: DoubleArray)
     /** Output device (0 = default) and channel count (2/4) for the stream; reopens a running stream. */

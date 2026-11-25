@@ -59,6 +59,9 @@ class FakeDjBridge(private val nowNs: () -> Long) : DjBridge {
     val globals = HashMap<Int, Float>()
     val commands = mutableListOf<Triple<Int, Int, Double>>()
     val loads = mutableListOf<Pair<Int, Long>>()
+    val perfPost = IntArray(2)
+    val motion = intArrayOf(-1, -1)
+    val perfCmds = mutableListOf<Triple<Int, Int, Boolean>>()
     private var next = 1L
     var opens = 0
     var collects = 0
@@ -111,6 +114,12 @@ class FakeDjBridge(private val nowNs: () -> Long) : DjBridge {
             DjCmd.ROLL_START -> d.rolling = true
             DjCmd.ROLL_END -> d.rolling = false
             DjCmd.REVERSE -> d.reverse = value > 0.5
+            DjCmd.PERF -> {
+                val on = value > 0.5
+                if (index >= 21) perfPost[deck] = if (on) perfPost[deck] or (1 shl (index - 21)) else perfPost[deck] and (1 shl (index - 21)).inv()
+                else motion[deck] = if (on) index else if (motion[deck] == index) -1 else motion[deck]
+                perfCmds += Triple(deck, index, on)
+            }
         }
     }
     override fun pauseAll() { decks.forEach { it.playing = false }; commands += Triple(-1, DjCmd.PAUSE, 0.0) }
@@ -141,6 +150,7 @@ class FakeDjBridge(private val nowNs: () -> Long) : DjBridge {
             out[19] = effPitch(deck).toDouble()
             out[20] = -1.0; out[21] = 0.0
         }
+        if (out.size >= 25) { out[22] = (motion[deck] + 1).toDouble(); out[23] = perfPost[deck].toDouble(); out[24] = 0.0 }
     }
     // analysis / FX / recorder
     var analysis: DoubleArray? = doubleArrayOf(126.5, 0.42, 0.9, 0.0, 126.5, 126.5, 4.0, 1.0)

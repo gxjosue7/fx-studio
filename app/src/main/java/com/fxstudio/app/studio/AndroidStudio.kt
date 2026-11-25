@@ -33,6 +33,16 @@ object NativeStudioBridge : StudioBridge {
     override fun remixSeek(seconds: Double) = ok { NativeEngine.nativeRemixSeek(seconds) }
     override fun remixCollect() = ok { NativeEngine.nativeRemixCollect() }
     override fun remixState(out: DoubleArray) = ok { NativeEngine.nativeRemixState(out) }
+    override fun sfxCatalog(): String = if (NativeEngine.loaded) NativeEngine.nativeSfxCatalog() else ""
+    override fun renderSfx(id: String, sampleRate: Float): FloatArray = if (NativeEngine.loaded) NativeEngine.nativeSfxRender(id, sampleRate) else FloatArray(0)
+    override fun sfxLoad(pad: Int, data: FloatArray?, frames: Int, sampleRate: Float, beats: Float) = ok { NativeEngine.nativeSfxLoad(pad, data, frames, sampleRate, beats) }
+    override fun sfxPad(pad: Int, mode: Int, quant: Int, gainDb: Float, pitch: Float, length: Float, reverb: Float, delay: Float, choke: Int) =
+        ok { NativeEngine.nativeSfxPad(pad, mode, quant, gainDb, pitch, length, reverb, delay, choke) }
+    override fun sfxTrigger(pad: Int) = ok { NativeEngine.nativeSfxTrigger(pad) }
+    override fun sfxRelease(pad: Int) = ok { NativeEngine.nativeSfxRelease(pad) }
+    override fun sfxStopAll() = ok { NativeEngine.nativeSfxStopAll() }
+    override fun sfxMaster(db: Float) = ok { NativeEngine.nativeSfxMaster(db) }
+    override fun sfxState(out: FloatArray) = ok { NativeEngine.nativeSfxState(out) }
 }
 
 /** Preview through a static AudioTrack (independent of the Oboe stream; mixes with whatever plays). */

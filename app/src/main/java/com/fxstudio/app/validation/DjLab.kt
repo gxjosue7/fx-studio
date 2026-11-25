@@ -138,7 +138,7 @@ class DjLab(
     // ------------------------------------------------------------------ 1.4: cue, key, stems, remix, loops
     suspend fun studioSelfTest(): StepResult {
         if (!NativeEngine.loaded) return StepResult("studio_selftest", Verdict.SKIPPED, "Biblioteca nativa indisponível")
-        val o = DoubleArray(13)
+        val o = DoubleArray(19)
         withContext(Dispatchers.Default) { NativeEngine.nativeStudioSelfTest(o) }
         val d = linkedMapOf(
             "pre_escuta_isolamento_db" to "%.1f (deck do master dentro do fone)".format(o[0]),
@@ -148,6 +148,9 @@ class DjLab(
             "remix_4stems_keylock_fx" to "%.1fx tempo real, pior callback %.0f us (orçamento ~4000 us)".format(o[6], o[7]),
             "loop_fase_erro_ms" to "%.3f".format(o[8]),
             "sons_de_fabrica" to "%.0f gerados (%.0f com problema) em %.0f ms".format(o[9], o[10], o[11]),
+            "sound_fx" to "%.0f sons (%.0f com problema) em %.0f ms".format(o[13], o[14], o[15]),
+            "sampler_16_vozes" to "pior callback %.0f us (orçamento ~4000 us)".format(o[16]),
+            "brake_e_echo_out" to "brake ${if (o[17] > 0.5) "ok" else "FALHOU"} · echo out ${if (o[18] > 0.5) "ok" else "FALHOU"}",
             "duracao_ms" to "%.0f".format(o[12]),
         )
         val problems = mutableListOf<String>()
@@ -161,6 +164,9 @@ class DjLab(
         if (o[7] > 2000.0) warnings += "pior callback do Remix com key lock alto (%.0f us): use sem KEY LOCK se houver falhas".format(o[7])
         if (o[8] >= 2.0) problems += "loop fora da grade do deck"
         if (o[10] > 0) problems += "sons de fábrica com problema"
+        if (o[14] > 0) problems += "sound FX com problema"
+        if (o[17] < 0.5 || o[18] < 0.5) problems += "efeitos de performance (brake / echo out) falharam"
+        if (o[16] > 2000.0) warnings += "sampler de sound FX pesado (%.0f us com 16 vozes)".format(o[16])
         return when {
             problems.isNotEmpty() -> StepResult("studio_selftest", Verdict.FAIL, problems.joinToString("; "), d)
             warnings.isNotEmpty() -> StepResult("studio_selftest", Verdict.WARN, warnings.joinToString("; "), d)

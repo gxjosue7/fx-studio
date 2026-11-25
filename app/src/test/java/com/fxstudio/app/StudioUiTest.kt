@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -184,5 +185,51 @@ class DjNewPanelsUiTest {
         compose.onNodeWithTag("dj_loop_play_0").performClick()
         assertEquals(0, studio.loopPlays.single().first)
         shot("38_dj_loops")
+    }
+
+    @Test fun perfAndSoundFxPadsAndPanels() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        File(app.filesDir, "dj.json").delete()
+        File(app.filesDir, "sfx.json").delete()
+        val uri = "content://docs/p.mp3"
+        val e = DjTrackEntry(DjLibrary.idFor(uri), uri, "Perf", "", "", 30_000L, bpm = 130f, analysisVersion = com.fxstudio.app.state.DjController.ANALYSIS_VERSION)
+        DjStore(File(app.filesDir, "dj.json"), null).save(DjState(library = listOf(e), loaded = listOf(e.id, null)))
+        val g = AppGraph(app, loadCatalog(), loadPads(), loadDrums(), drumBridgeOverride = FakeDrumBridge(), djBridgeOverride = dj,
+            djDecoderOverride = FakeDecoder(), djLibraryOverride = FakeLibrary(), studioBridgeOverride = studio)
+        AudioRuntime.update(RuntimeState(running = true, source = SourceKind.DJ))
+        compose.setContent { FxTheme { AppRoot(g, actions, MutableStateFlow(Tab.DJ)) } }
+        pumpUntil { g.dj.loads.value[0].trackId != null && !g.dj.loads.value[0].decoding }
+        compose.waitForIdle()
+        // PERF pads on deck A: BACKSPIN on pad 2 by default
+        compose.onAllNodesWithText("PERF")[0].performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("BACKSPIN").assertExists()
+        compose.onNodeWithTag("dj_pad_0_1").performClick()
+        assertTrue(dj.perfCmds.contains(Triple(0, com.fxstudio.app.state.DjPerf.DEFAULT_PADS[1], true)))
+        shot("39_dj_perf_pads")
+        // SFX pads: deck A shows pads 1–8 of the current bank (FUNK SUBMUNDO), deck B 9–16
+        compose.onAllNodesWithText("SFX")[0].performClick()
+        compose.onAllNodesWithText("SFX")[1].performClick()
+        compose.waitForIdle()
+        compose.onNodeWithTag("dj_pad_1_0").performClick()
+        compose.onNodeWithTag("dj_pad_0_0").performClick()
+        assertEquals(listOf(8, 0), studio.sfxTriggers.filter { it == 8 || it == 0 })
+        // panels
+        compose.onNodeWithTag("dj_panel").performClick()
+        compose.onNodeWithTag("dj_tab_sfx").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithTag("sfx_bank_mandelao").performClick()
+        assertEquals("mandelao", g.sfx.state.value.current)
+        compose.onNodeWithTag("sfx_pad_3").performClick()
+        compose.onNodeWithTag("sfx_stop_all").performClick()
+        assertTrue(studio.sfxStops >= 1)
+        shot("42_dj_sound_fx")
+        compose.onNodeWithTag("sfx_browse").performClick()
+        compose.waitForIdle()
+        shot("43_dj_sound_fx_catalog")
+        compose.onNodeWithTag("dj_tab_perf").performClick()
+        compose.onNodeWithTag("perf_latch").performClick()
+        assertTrue(g.dj.state.value.perfLatch)
+        shot("44_dj_performance")
     }
 }

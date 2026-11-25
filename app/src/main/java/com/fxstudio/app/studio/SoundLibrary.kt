@@ -36,7 +36,10 @@ class SoundLibrary(
     /** Reads back an imported WAV (SampleDecoder.parseWav on the phone). */
     private val readWav: (File) -> DecodedAudio? = { null },
     private val sampleRate: () -> Int = { 48000 },
+    /** DJ Sound FX of the native catalog (packs per category). */
+    sfxCatalog: List<SfxEntry> = emptyList(),
 ) {
+    private val sfxPacks = SfxPacks.build(sfxCatalog)
     private val _store = MutableStateFlow(initial)
     val store: StateFlow<SoundStoreState> = _store.asStateFlow()
     private val _filter = MutableStateFlow(SoundFilter())
@@ -52,7 +55,7 @@ class SoundLibrary(
 
     fun consumeMessage() { _message.value = null }
 
-    val packs: List<SoundPack> get() = FactoryPacks.packs + _store.value.packs
+    val packs: List<SoundPack> get() = FactoryPacks.packs + sfxPacks + _store.value.packs
 
     fun pack(id: String): SoundPack? = packs.firstOrNull { it.id == id }
     fun item(id: String?): SoundItem? = id?.let { i -> packs.firstNotNullOfOrNull { p -> p.items.firstOrNull { it.id == i } } }
@@ -67,7 +70,11 @@ class SoundLibrary(
         synchronized(cache) { cache[i.id]?.let { return it } }
         val a = withContext(io) {
             if (i.file != null) readWav(File(i.file))
-            else {
+            else if (i.sfx != null) {
+                val sr = sampleRate()
+                val d = bridge.renderSfx(i.sfx, sr.toFloat())
+                if (d.isEmpty()) null else DecodedAudio(d, d.size / 2, 2, sr.toFloat())
+            } else {
                 val g = i.packGenre ?: return@withContext null
                 val k = i.soundKind ?: return@withContext null
                 val sr = sampleRate()

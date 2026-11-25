@@ -11,6 +11,8 @@
 #include "RemixEngine.h"
 #include "SoundFactory.h"
 #include "StemSeparator.h"
+#include "SfxFactory.h"
+#include "SfxPlayer.h"
 
 namespace fx {
 
@@ -190,6 +192,67 @@ void runStudioSelfTest(StudioSelfTestResult& o) {
                 if (!fin || pk < 0.5f || pk > 0.9f) ++o.soundsBad;
             }
         o.soundsMs = msSince(f0);
+    }
+    // ---- DJ Sound FX: every sound renders; 16 voices with sends inside a callback budget ----
+    {
+        const auto f0 = Clock::now();
+        std::vector<float> out;
+        SfxPlayer sp;
+        sp.prepare(sr);
+        int pad = 0;
+        for (const auto& c : sfxCatalog()) {
+            float beats = 0;
+            const int fr = renderSfx(c.id, sr, out, beats);
+            ++o.sfxRendered;
+            float pk = 0;
+            bool fin = fr > 0;
+            for (float x : out) { if (!std::isfinite(x)) fin = false; pk = std::max(pk, std::fabs(x)); }
+            if (!fin || pk < 0.5f || pk > 0.9f) ++o.sfxBad;
+            if (pad < SfxPlayer::kPads && fr > 0) { sp.setSample(pad, SfxPlayer::makeSample(out.data(), fr, sr, 0.0f)); sp.setPad(pad, SfxPlayer::kToggle, 0, -6, 0, 0, 0.3f, 0.3f, 0); ++pad; }
+        }
+        o.sfxRenderMs = msSince(f0);
+        std::vector<float> l(192), r(192);
+        sp.render(l.data(), r.data(), 192, false, 0, 0, 0.5);
+        for (int k = 0; k < SfxPlayer::kPads; ++k) sp.trigger(k);
+        double worst = 0;
+        for (int i = 0; i < (int)(5.0f * sr / 192.0f); ++i) {
+            std::fill(l.begin(), l.end(), 0.0f); std::fill(r.begin(), r.end(), 0.0f);
+            const auto b0 = Clock::now();
+            sp.render(l.data(), r.data(), 192, false, 0, 0, 0.5);
+            if (i > 5) worst = std::max(worst, std::chrono::duration<double, std::micro>(Clock::now() - b0).count());
+        }
+        o.sfxWorstUs = worst;
+    }
+    // ---- performance effects on a deck: vinyl brake stops it, echo out leaves a tail ----
+    {
+        DjEngine e;
+        e.prepare(sr);
+        std::vector<int16_t> v((size_t)(sr * 20) * 2);
+        for (size_t i = 0; i < v.size() / 2; ++i) v[i * 2] = v[i * 2 + 1] = (int16_t)(10000 * std::sin(2 * kPi * 220.0f * (float)i / sr));
+        DjTrack* t = DjTrack::fromPcm(v.data(), (int64_t)v.size() / 2, sr);
+        e.load(0, t); t->release();
+        e.setParam(0, DjEngine::kBpm, 120.0f);
+        e.setGlobal(DjEngine::kCrossfader, -1.0f);
+        e.command(0, DjEngine::kPlay);
+        std::vector<float> l(192), r(192);
+        auto run = [&](float secs, float* peak) {
+            for (int i = 0; i < (int)(secs * sr / 192.0f); ++i) {
+                std::fill(l.begin(), l.end(), 0.0f); std::fill(r.begin(), r.end(), 0.0f);
+                e.renderAdd(l.data(), r.data(), 192);
+                if (peak) for (float x : l) *peak = std::max(*peak, std::fabs(x));
+            }
+        };
+        run(1.0f, nullptr);
+        e.command(0, DjEngine::kPerf, kPfVinylBrake, 1.0);
+        run(1.0f, nullptr);
+        o.brakeOk = !e.deckState(0).playing;
+        e.command(0, DjEngine::kPlay);
+        run(0.5f, nullptr);
+        e.command(0, DjEngine::kPerf, kPfEchoOut, 1.0);
+        run(0.5f, nullptr);
+        float tail = 0.0f;
+        run(0.5f, &tail);
+        o.echoOutOk = !e.deckState(0).playing && tail > 0.01f;
     }
     (void)rms;
     o.elapsedMs = msSince(t0);
