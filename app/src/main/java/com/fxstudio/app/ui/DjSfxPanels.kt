@@ -39,7 +39,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -47,7 +46,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.fxstudio.app.AppGraph
-import com.fxstudio.app.audio.SampleDecoder
 import com.fxstudio.app.state.DjPerf
 import com.fxstudio.app.studio.SfxEntry
 import com.fxstudio.app.studio.SfxModes
@@ -183,7 +181,7 @@ private fun SfxCatalog(graph: AppGraph, actions: UiActions, favorites: Set<Strin
     var allSounds by rememberSaveable { mutableStateOf(false) }
     val previewing by lib.previewing.collectAsState()
     val scope = rememberCoroutineScope()
-    val ctx = LocalContext.current
+    val reader = rememberAudioReader()
     val filter = SoundFilter(query = query, category = if (allSounds) null else SoundKind.Category.SFX, favoritesOnly = if (favOnly) favorites else null)
     val items = remember(query, cat, favOnly, allSounds, favorites, lib.store.collectAsState().value) {
         lib.results(filter).filter { cat == null || itemCategory(it) == cat || (cat == "user" && it.sfx == null) }
@@ -201,8 +199,8 @@ private fun SfxCatalog(graph: AppGraph, actions: UiActions, favorites: Set<Strin
             SmallKey("IMPORTAR", Fx.Cyan, Modifier.testTag("sfx_import")) {
                 actions.pickAudio { uri ->
                     scope.launch {
-                        val name = SampleDecoder.displayName(ctx, uri)
-                        val r = withContext(Dispatchers.IO) { runCatching { SampleDecoder.decode(ctx, uri, SoundLibrary.MAX_IMPORT_S + 1f) } }
+                        val name = reader.name(uri)
+                        val r = withContext(Dispatchers.IO) { runCatching { reader.decode(uri, SoundLibrary.MAX_IMPORT_S + 1f) } }
                         lib.import(name, r.getOrNull(), r.exceptionOrNull()?.message, null, asLoop = false)?.let(onPick)
                     }
                 }

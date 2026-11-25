@@ -1,6 +1,5 @@
 package com.fxstudio.app.ui
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.animateFloatAsState
@@ -118,7 +117,7 @@ fun DjLibraryPanel(dj: DjController, actions: UiActions, loads: List<DeckLoad>, 
 
     // a folder that no longer exists (removed) closes
     LaunchedEffect(state.collections, state.folders, open) { open?.let { if (!DjLibrary.isFolderKey(state, it)) open = null } }
-    BackHandler(enabled = open != null) { open = null }
+    PlatformBackHandler(enabled = open != null) { open = null }
 
     val items = remember(state.library, state.collections, state.folders, state.folderNames, state.history, query, sort, tab, filter, open) {
         if (tab == 1) {

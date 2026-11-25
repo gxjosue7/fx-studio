@@ -65,7 +65,7 @@ class DjCache(val dir: File, private val maxBytes: Long = 2L * 1024 * 1024 * 102
         DataOutputStream(tmp.outputStream().buffered()).use { o ->
             o.writeInt(MAGIC); o.writeInt(w.sampleRate); o.writeLong(w.frames); o.writeInt(w.peaks.size); o.write(w.peaks)
         }
-        tmp.renameTo(wave(key))
+        moveReplacing(tmp, wave(key))
     }.isSuccess
 
     fun readWave(key: String): DjWave? = runCatching {

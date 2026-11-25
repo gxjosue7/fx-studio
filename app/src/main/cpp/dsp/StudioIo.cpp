@@ -1,4 +1,5 @@
 #include "StudioIo.h"
+#include "FileUtf8.h"
 
 #include <unistd.h>
 
@@ -27,7 +28,7 @@ bool header(FILE* f, int64_t frames, int ch, int sr) {
 }  // namespace
 
 bool writeWav16(const char* path, const int16_t* x, int64_t frames, int ch, int sr) {
-    FILE* f = std::fopen(path, "wb");
+    FILE* f = fileOpen(path, "wb");
     if (!f) return false;
     bool ok = header(f, frames, ch, sr);
     const int64_t total = frames * ch;
@@ -36,12 +37,12 @@ bool writeWav16(const char* path, const int16_t* x, int64_t frames, int ch, int 
         ok = std::fwrite(x + off, sizeof(int16_t), n, f) == n;  // little-endian targets (ARM, x86)
     }
     ok = (std::fclose(f) == 0) && ok;
-    if (!ok) ::unlink(path);
+    if (!ok) fileRemove(path);
     return ok;
 }
 
 bool writeWavFloat(const char* path, const float* x, int64_t frames, int ch, int sr) {
-    FILE* f = std::fopen(path, "wb");
+    FILE* f = fileOpen(path, "wb");
     if (!f) return false;
     bool ok = header(f, frames, ch, sr);
     std::vector<int16_t> buf(65536);
@@ -52,7 +53,7 @@ bool writeWavFloat(const char* path, const float* x, int64_t frames, int ch, int
         ok = std::fwrite(buf.data(), sizeof(int16_t), n, f) == n;
     }
     ok = (std::fclose(f) == 0) && ok;
-    if (!ok) ::unlink(path);
+    if (!ok) fileRemove(path);
     return ok;
 }
 
@@ -72,14 +73,14 @@ bool separateToFiles(DjTrack* mix, const char* const paths[4], std::atomic<float
         if (ok) out[k]->finish();
         out[k]->release();
     }
-    if (!ok) for (int k = 0; k < 4; ++k) ::unlink(paths[k]);
+    if (!ok) for (int k = 0; k < 4; ++k) fileRemove(paths[k]);
     return ok;
 }
 
 bool mixStemsToWav(const char* path, DjTrack* const stems[4], const float gains[4]) {
     int64_t frames = INT64_MAX;
     for (int k = 0; k < 4; ++k) { if (!stems[k]) return false; frames = std::min(frames, stems[k]->available()); }
-    FILE* f = std::fopen(path, "wb");
+    FILE* f = fileOpen(path, "wb");
     if (!f) return false;
     bool ok = header(f, frames, 2, (int)stems[0]->sampleRate());
     std::vector<int16_t> buf(65536);
@@ -93,7 +94,7 @@ bool mixStemsToWav(const char* path, DjTrack* const stems[4], const float gains[
         ok = std::fwrite(buf.data(), sizeof(int16_t), (size_t)(n * 2), f) == (size_t)(n * 2);
     }
     ok = (std::fclose(f) == 0) && ok;
-    if (!ok) ::unlink(path);
+    if (!ok) fileRemove(path);
     return ok;
 }
 

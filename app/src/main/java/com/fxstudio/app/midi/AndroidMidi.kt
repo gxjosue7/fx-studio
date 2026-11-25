@@ -143,15 +143,3 @@ class AndroidMidi(private val context: Context, private val onBytes: (String, By
         val BLE_MIDI_SERVICE: java.util.UUID = java.util.UUID.fromString("03B80E5A-EDE8-4B33-A751-6CE34EC4C700")
     }
 }
-
-/** midi.json: the user's mapping. */
-class MidiStore(private val file: java.io.File) {
-    fun load(): MidiMap = runCatching { if (file.exists()) MidiMap.decode(file.readText()) else MidiMap() }.getOrDefault(MidiMap())
-    fun save(m: MidiMap) {
-        runCatching {
-            val tmp = java.io.File(file.parentFile, file.name + ".tmp")
-            tmp.writeText(m.encode())
-            tmp.renameTo(file)
-        }
-    }
-}

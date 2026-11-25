@@ -22,6 +22,13 @@ App Android (Kotlin + Jetpack Compose + C++/Oboe + JNI). Repositório: https://g
 - **Assinatura**: a keystore CN=FX Studio não existe no ambiente nem no Git. Desde 1.4.1 a release é assinada com a chave debug do ambiente (fallback do build.gradle quando falta `keystore.properties`), certificado SHA-256 19a97603…: NUNCA entregar APK sem assinatura. Criar chave nova foi bloqueado (regra de não trocar a chave).
 - **Biblioteca** dentro do DJ Mode e na aba **Biblioteca**: pastas próprias, renomear, mover (menu ou segurar+arrastar), filtro TODOS/PASTAS/ARQUIVOS, deslizar para a direita = carregar no deck que não está tocando.
 
+## Desktop Windows (1.6.0, em andamento)
+- `desktop/`: build Gradle separado (Compose Multiplatform 1.9.3) que compila as MESMAS telas/controladores do celular (DJ, Biblioteca, Estúdio) + arquivos de plataforma em `desktop/src/main/kotlin` (AppGraph, PlatformUi, DesktopAudio, DesktopMidi, Main). Ganchos de plataforma compartilhados: `ui/PlatformUi.kt` (Android e desktop com as mesmas declarações).
+- Nativo: `desktop/native` (miniaudio/WASAPI no lugar do Oboe, mesma interface do `FxEngine`); DLL cruzada com MinGW (`cmake -DCMAKE_TOOLCHAIN_FILE=mingw-toolchain.cmake`), copiada para `desktop/resources/windows-x64/fxstudio.dll` (versionada). Linux `.so` só para testes locais.
+- Testes: `./gradlew -p desktop test` (motor real, `FXSTUDIO_NULL_AUDIO=1`). Instalador: workflow `.github/workflows/desktop-windows.yml` (MSI + zip, release `desktop-v1.6.0`).
+- Windows: `File.renameTo` não sobrescreve → usar `moveReplacing`; caminhos UTF-8 → `FileUtf8.h`.
+- Pendente: validar o workflow no GitHub, teste físico no PC, APKs não regerados (mudanças Android só de refatoração).
+
 ## Mapa do código
 - `app/src/main/cpp/dsp/`: `DjEngine` (decks, mixer, EQ, FX, sync), `DjAnalysis` (BPM/grade), `KeyLock` (WSOLA), `MixRecorder`, `DjSelfTest`, `DjKey` (tom), `OutputLayout` (cue), `LoopPlayer`, `SoundFactory`, `StemSeparator`, `RemixEngine`, `StudioIo`, `StudioSelfTest`, `DjPerformance`, `SfxPlayer`, `SfxFactory`; `DrumEngine`, 60 efeitos. `android/FxEngine` (Oboe, fontes, callback). JNI em `JniBridge.cpp`.
 - `state/`: `DjController` (biblioteca, decks, análise, sync, FX, sampler, pastas), `DjModels` (`DjState`, `DjLibrary` helpers puros), `DjStore` (dj.json, salva fora da thread de UI), `DjFx`, `DjRecorder`.

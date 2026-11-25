@@ -1,0 +1,5 @@
+build/
+.gradle/
+native/build-*/
+native/jni/inc/
+resources/linux-x64/

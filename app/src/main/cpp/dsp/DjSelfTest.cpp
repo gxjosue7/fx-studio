@@ -1,4 +1,5 @@
 #include "DjSelfTest.h"
+#include "FileUtf8.h"
 
 #include <algorithm>
 #include <chrono>
@@ -272,7 +273,7 @@ void runDjSelfTest(const char* tmpDir, DjSelfTestResult& out) {
             out.recExpected = (double)blocks * 192.0;
             out.recFrames = (double)rec.stop();
             out.recDropped = rec.dropped();
-            if (FILE* f = std::fopen(path.c_str(), "rb")) {
+            if (FILE* f = fileOpen(path.c_str(), "rb")) {
                 unsigned char h[44] = {0};
                 if (std::fread(h, 1, 44, f) == 44) {
                     const uint32_t data = (uint32_t)h[40] | ((uint32_t)h[41] << 8) | ((uint32_t)h[42] << 16) | ((uint32_t)h[43] << 24);
@@ -282,7 +283,7 @@ void runDjSelfTest(const char* tmpDir, DjSelfTestResult& out) {
                 }
                 std::fclose(f);
             }
-            std::remove(path.c_str());
+            fileRemove(path.c_str());
         }
     }
     // ---- 8. CPU margin: full DJ load ----

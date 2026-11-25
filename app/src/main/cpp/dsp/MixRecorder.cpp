@@ -1,6 +1,11 @@
 #include "MixRecorder.h"
+#include "FileUtf8.h"
 
+#ifdef _WIN32
+#include <io.h>
+#else
 #include <unistd.h>
+#endif
 
 #include <algorithm>
 #include <cerrno>
@@ -23,7 +28,7 @@ int MixRecorder::start(const char* path, int sampleRate, double ringSeconds) {
     if (run_.load()) return -EBUSY;
     if (!path || !*path || sampleRate < 8000 || sampleRate > 192000) return -EINVAL;
     errno = 0;
-    FILE* f = std::fopen(path, "wb");
+    FILE* f = fileOpen(path, "wb");
     if (!f) return -(errno ? errno : EIO);
     std::setvbuf(f, nullptr, _IOFBF, 1 << 16);
     f_ = f;
@@ -43,7 +48,7 @@ int MixRecorder::start(const char* path, int sampleRate, double ringSeconds) {
         const int e = errno ? errno : EIO;
         std::fclose(f_);
         f_ = nullptr;
-        std::remove(path_.c_str());
+        fileRemove(path_.c_str());
         return -e;
     }
     run_.store(true, std::memory_order_release);
@@ -170,7 +175,11 @@ void MixRecorder::finishFile() {
     if (!f_) return;
     writeHeader(written_.load() * 4);
     std::fflush(f_);
+#ifdef _WIN32
+    _commit(_fileno(f_));
+#else
     ::fsync(fileno(f_));
+#endif
     std::fclose(f_);
     f_ = nullptr;
 }
@@ -190,7 +199,7 @@ int64_t MixRecorder::stop() {
 void MixRecorder::cancel() {
     const std::string p = path_;
     stop();
-    if (!p.empty()) std::remove(p.c_str());
+    if (!p.empty()) fileRemove(p.c_str());
     state_.store(kIdle, std::memory_order_release);
 }
 

@@ -1,9 +1,18 @@
 #include "DjTrack.h"
 
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#include <string>
+#include "FileUtf8.h"
+#else
 #include <fcntl.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#endif
 
 #include <cmath>
 #include <cstring>
@@ -23,6 +32,72 @@ struct Header {
 static_assert(sizeof(Header) <= DjTrack::kHeaderBytes, "header too large");
 }  // namespace
 
+#ifdef _WIN32
+// Desktop (Windows) build: same file format and lifetime, mapped with CreateFileMapping.
+namespace {
+std::wstring widen(const char* p) { return utf8ToWide(p); }
+void* mapFile(HANDLE f, size_t bytes, bool writable, HANDLE& mapping) {
+    mapping = CreateFileMappingW(f, nullptr, writable ? PAGE_READWRITE : PAGE_READONLY, (DWORD)((uint64_t)bytes >> 32),
+                                 (DWORD)(bytes & 0xffffffffu), nullptr);
+    if (!mapping) return nullptr;
+    void* m = MapViewOfFile(mapping, writable ? FILE_MAP_WRITE : FILE_MAP_READ, 0, 0, bytes);
+    if (!m) { CloseHandle(mapping); mapping = nullptr; }
+    return m;
+}
+}  // namespace
+
+DjTrack* DjTrack::create(const char* path, float sampleRate, int64_t capacityFrames) {
+    if (!path || capacityFrames <= 0 || !(sampleRate >= 8000.0f && sampleRate <= 192000.0f)) return nullptr;
+    HANDLE f = CreateFileW(widen(path).c_str(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_DELETE, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (f == INVALID_HANDLE_VALUE) return nullptr;
+    const size_t bytes = (size_t)kHeaderBytes + (size_t)capacityFrames * 2 * sizeof(int16_t);
+    HANDLE mapping = nullptr;
+    void* m = mapFile(f, bytes, true, mapping);  // the mapping extends the file to its size
+    if (!m) { CloseHandle(f); return nullptr; }
+    auto* t = new DjTrack();
+    t->winFile_ = f;
+    t->winMap_ = mapping;
+    t->map_ = m;
+    t->mapBytes_ = bytes;
+    t->writable_ = true;
+    t->capacity_ = capacityFrames;
+    t->sampleRate_ = sampleRate;
+    t->pcm_ = reinterpret_cast<int16_t*>(static_cast<char*>(m) + kHeaderBytes);
+    t->writeHeader();
+    return t;
+}
+
+DjTrack* DjTrack::open(const char* path) {
+    if (!path) return nullptr;
+    HANDLE f = CreateFileW(widen(path).c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (f == INVALID_HANDLE_VALUE) return nullptr;
+    LARGE_INTEGER size {};
+    Header h {};
+    DWORD got = 0;
+    if (!GetFileSizeEx(f, &size) || size.QuadPart < kHeaderBytes || !ReadFile(f, &h, sizeof(h), &got, nullptr) || got != sizeof(h) ||
+        std::memcmp(h.magic, kMagic, 8) != 0 || h.channels != 2 || h.complete != 1 || h.frames <= 0 || h.sampleRate < 8000 ||
+        h.sampleRate > 192000) {
+        CloseHandle(f);
+        return nullptr;
+    }
+    const size_t need = (size_t)kHeaderBytes + (size_t)h.frames * 2 * sizeof(int16_t);
+    if ((uint64_t)size.QuadPart < need) { CloseHandle(f); return nullptr; }
+    HANDLE mapping = nullptr;
+    void* m = mapFile(f, need, false, mapping);
+    if (!m) { CloseHandle(f); return nullptr; }
+    auto* t = new DjTrack();
+    t->winFile_ = f;
+    t->winMap_ = mapping;
+    t->map_ = m;
+    t->mapBytes_ = need;
+    t->capacity_ = h.frames;
+    t->sampleRate_ = (float)h.sampleRate;
+    t->pcm_ = reinterpret_cast<int16_t*>(static_cast<char*>(m) + kHeaderBytes);
+    t->available_.store(h.frames);
+    t->complete_.store(true);
+    return t;
+}
+#else
 DjTrack* DjTrack::create(const char* path, float sampleRate, int64_t capacityFrames) {
     if (!path || capacityFrames <= 0 || !(sampleRate >= 8000.0f && sampleRate <= 192000.0f)) return nullptr;
     const int fd = ::open(path, O_RDWR | O_CREAT | O_TRUNC, 0600);
@@ -71,6 +146,8 @@ DjTrack* DjTrack::open(const char* path) {
     return t;
 }
 
+#endif
+
 DjTrack* DjTrack::fromPcm(const int16_t* stereo, int64_t frames, float sampleRate) {
     if (!stereo || frames <= 0) return nullptr;
     auto* t = new DjTrack();
@@ -85,8 +162,14 @@ DjTrack* DjTrack::fromPcm(const int16_t* stereo, int64_t frames, float sampleRat
 }
 
 DjTrack::~DjTrack() {
+#ifdef _WIN32
+    if (map_) UnmapViewOfFile(map_);
+    if (winMap_) CloseHandle((HANDLE)winMap_);
+    if (winFile_) CloseHandle((HANDLE)winFile_);
+#else
     if (map_) ::munmap(map_, mapBytes_);
     if (fd_ >= 0) ::close(fd_);
+#endif
 }
 
 void DjTrack::release() {
@@ -107,7 +190,11 @@ void DjTrack::finish() {
     if (!writable_ || complete()) return;
     complete_.store(true, std::memory_order_release);
     writeHeader();
+#ifdef _WIN32
+    FlushViewOfFile(map_, (SIZE_T)kHeaderBytes);
+#else
     ::msync(map_, (size_t)kHeaderBytes, MS_ASYNC);
+#endif
 }
 
 void DjTrack::setMarks(double cueSeconds, const double* hotSeconds, int count) {

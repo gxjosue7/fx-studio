@@ -8,7 +8,11 @@
 #include "../dsp/DjAnalysis.h"
 #include "../dsp/DjKey.h"
 #include "../dsp/DjSelfTest.h"
+#ifdef FX_DESKTOP
+#include "../../../../../desktop/native/src/FxEngine.h"  // same interface, miniaudio instead of Oboe
+#else
 #include "FxEngine.h"
+#endif
 
 using fx::FxEngine;
 using fx::GlobalParam;

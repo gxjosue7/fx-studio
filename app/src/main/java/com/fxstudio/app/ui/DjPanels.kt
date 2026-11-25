@@ -41,14 +41,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.fxstudio.app.AppGraph
-import com.fxstudio.app.audio.SampleDecoder
 import com.fxstudio.app.engine.EffectDef
 import com.fxstudio.app.state.DjFx
 import com.fxstudio.app.state.DjLibrary
@@ -220,7 +218,7 @@ private fun SamplerTab(graph: AppGraph, actions: UiActions) {
     var sel by rememberSaveable { mutableIntStateOf(0) }
     var msg by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
-    val ctx = LocalContext.current
+    val reader = rememberAudioReader()
     val haptics = LocalHaptics.current
     val pads = ds.working?.pads.orEmpty()
     Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -265,7 +263,7 @@ private fun SamplerTab(graph: AppGraph, actions: UiActions) {
                         actions.pickAudio { uri ->
                             scope.launch {
                                 msg = "Decodificando…"
-                                val r = withContext(Dispatchers.IO) { runCatching { SampleDecoder.displayName(ctx, uri) to SampleDecoder.decode(ctx, uri) } }
+                                val r = withContext(Dispatchers.IO) { runCatching { reader.name(uri) to reader.decode(uri) } }
                                 msg = r.fold({ (name, audio) -> if (drums.importSample(name, audio, sel) >= 0) "Sample no pad ${sel + 1}" else "Sem espaço para mais samples" },
                                     { "Não foi possível importar: ${it.message}" })
                             }

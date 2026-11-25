@@ -212,7 +212,7 @@ class SfxController(
         fun decode(text: String): SfxBankState = runCatching { json.decodeFromString(SfxBankState.serializer(), text) }.getOrDefault(SfxBankState())
         fun load(file: File): SfxBankState = if (file.exists()) decode(file.readText()) else SfxBankState()
         fun save(file: File, s: SfxBankState) = runCatching {
-            val tmp = File(file.parentFile, file.name + ".tmp"); tmp.writeText(encode(s)); tmp.renameTo(file)
+            val tmp = File(file.parentFile, file.name + ".tmp"); tmp.writeText(encode(s)); com.fxstudio.app.state.moveReplacing(tmp, file)
         }
     }
 }

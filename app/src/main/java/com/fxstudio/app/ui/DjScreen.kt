@@ -1,6 +1,5 @@
 package com.fxstudio.app.ui
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.withInfiniteAnimationFrameNanos
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -27,7 +26,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.systemGestureExclusion
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
@@ -61,9 +59,6 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
-import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
-import androidx.compose.ui.graphics.nativeCanvas
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -203,7 +198,7 @@ fun DjScreen(graph: AppGraph, actions: UiActions, onExit: () -> Unit) {
         onExit()
     }
     fun requestExit() { if ((0..1).any { dj.fresh(it).playing }) confirmExit = true else exit() }
-    BackHandler { if (showLibrary) showLibrary = false else if (panel != null) panel = null else requestExit() }
+    PlatformBackHandler { if (showLibrary) showLibrary = false else if (panel != null) panel = null else requestExit() }
     val load: (Int, String) -> Unit = { d, id -> if (!dj.load(d, id)) { if (dj.fresh(d).playing) confirmLoad = d to id } else showLibrary = false }
 
     // Dense control surface: small labels must not inherit the theme's tall body line height.
@@ -356,7 +351,7 @@ private fun peakAt(load: DeckLoad, idx: Double): Float {
     return a + (b - a) * f
 }
 
-private fun linePaint(c: Color, w: Float) = android.graphics.Paint().apply { color = c.toArgb(); strokeWidth = w; isAntiAlias = false }
+private fun linePaint(c: Color, w: Float) = LinePaint(c, w)
 
 /** Scrolling (zoomed) waveform with the playhead in the centre; double tap changes the zoom. */
 @Composable
@@ -413,10 +408,8 @@ private fun ZoomWave(d: Int, load: DeckLoad, live: State<List<DeckLive>>, frame:
                 }
                 x += step
             }
-            drawIntoCanvas { c ->
-                if (np > 0) c.nativeCanvas.drawLines(bufPlayed, 0, np, played)
-                if (na > 0) c.nativeCanvas.drawLines(bufAhead, 0, na, ahead)
-            }
+            drawLineBatch(bufPlayed, np, played)
+            drawLineBatch(bufAhead, na, ahead)
         } else if (load.trackId != null) {
             drawLine(Fx.Line, Offset(0f, cy), Offset(w, cy), 1f)
         }
@@ -478,7 +471,7 @@ private fun Overview(dj: DjController, d: Int, load: DeckLoad, live: State<List<
             }
             envCount = n; envKey = key
         }
-        drawIntoCanvas { if (envCount > 0) it.nativeCanvas.drawLines(env, 0, envCount, paint) }
+        drawLineBatch(env, envCount, paint)
         val px = (frame.pos[d] / len * w).toFloat()
         drawRect(Color.Black.copy(alpha = 0.45f), size = Size(px.coerceIn(0f, w), h))
         if (l.loopIn >= 0 && l.loopOut > l.loopIn) {
@@ -807,7 +800,7 @@ private fun PitchFader(settings: DjDeckSettings, onChange: (Float) -> Unit, onRe
     val change by rememberUpdatedState(onChange)
     var acc by remember { mutableFloatStateOf(0f) }
     // systemGestureExclusion: deck B's fader sits on the screen edge, where a drag would be "back".
-    Canvas(modifier.systemGestureExclusion().pointerInput(Unit) {
+    Canvas(modifier.noSystemGestures().pointerInput(Unit) {
         detectDragGestures(onDragStart = { acc = cur.pitch }) { ch, drag ->
             ch.consume()
             val range = cur.pitchRange
@@ -961,9 +954,7 @@ private fun Crossfader(value: Float, onChange: (Float) -> Unit, modifier: Modifi
     }
 }
 
-private fun DrawScope.drawText(t: String, at: Offset, c: Color) = drawIntoCanvas {
-    it.nativeCanvas.drawText(t, at.x, at.y, android.graphics.Paint().apply { color = c.toArgb(); textSize = 26f; isFakeBoldText = true; isAntiAlias = true })
-}
+private fun DrawScope.drawText(t: String, at: Offset, c: Color) = drawLabel(t, at, c)
 
 @Composable
 private fun AssignSwitch(value: Int, onChange: (Int) -> Unit) {

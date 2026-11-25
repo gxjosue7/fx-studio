@@ -921,7 +921,7 @@ class DjController(
             bridge.trackFinish(handle)
             val peaks = wb.snapshot()
             val ok = r.complete && !truncated && written > 0
-            if (ok && part.renameTo(cache.pcm(key))) {
+            if (ok && moveReplacing(part, cache.pcm(key))) {
                 cache.writeWave(key, DjWave(rate, written, peaks))
                 cache.trim(_state.value.loaded.mapNotNull { id -> entry(id)?.let(DjLibrary::cacheKey) }.toSet() + key)
             } else part.delete()
@@ -1058,7 +1058,7 @@ class DjController(
             }
             bridge.trackFinish(handle)
             wb.finish()
-            if (r.complete && !truncated && part.renameTo(cache.pcm(key))) {
+            if (r.complete && !truncated && moveReplacing(part, cache.pcm(key))) {
                 cache.writeWave(key, DjWave(rate, written, wb.snapshot()))
                 cache.trim(_state.value.loaded.mapNotNull { id -> entry(id)?.let(DjLibrary::cacheKey) }.toSet() + key)
             } else part.delete()

@@ -41,7 +41,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -49,7 +48,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.fxstudio.app.AppGraph
-import com.fxstudio.app.audio.SampleDecoder
 import com.fxstudio.app.state.DjLibrary
 import com.fxstudio.app.studio.LoopSlot
 import com.fxstudio.app.studio.PackGenre
@@ -238,7 +236,7 @@ internal fun SoundsPanel(graph: AppGraph, actions: UiActions, forLoops: Boolean)
     val msg by lib.message.collectAsState()
     val loops by lib.loops.collectAsState()
     val scope = rememberCoroutineScope()
-    val ctx = LocalContext.current
+    val reader = rememberAudioReader()
     var padFor by remember { mutableStateOf<SoundItem?>(null) }
     LaunchedEffect(msg) { if (msg != null) { kotlinx.coroutines.delay(3500); lib.consumeMessage() } }
     val filter = if (forLoops) f.copy(category = SoundKind.Category.LOOPS) else f
@@ -257,8 +255,8 @@ internal fun SoundsPanel(graph: AppGraph, actions: UiActions, forLoops: Boolean)
                 Pill("+ IMPORTAR", false, Fx.Cyan, Modifier.testTag("sounds_import")) {
                     actions.pickAudio { uri ->
                         scope.launch {
-                            val name = SampleDecoder.displayName(ctx, uri)
-                            val r = withContext(Dispatchers.IO) { runCatching { SampleDecoder.decode(ctx, uri, SoundLibrary.MAX_IMPORT_S + 1f) } }
+                            val name = reader.name(uri)
+                            val r = withContext(Dispatchers.IO) { runCatching { reader.decode(uri, SoundLibrary.MAX_IMPORT_S + 1f) } }
                             val audio = r.getOrNull()
                             val loop = audio != null && audio.frames / audio.sampleRate > 2.5f
                             lib.import(name, audio, r.exceptionOrNull()?.message, null, asLoop = loop)

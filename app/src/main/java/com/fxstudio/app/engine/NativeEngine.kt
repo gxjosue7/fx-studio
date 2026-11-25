@@ -32,7 +32,10 @@ object NativeEngine {
 
     fun load(): Boolean {
         if (loaded) return true
-        loaded = runCatching { System.loadLibrary("fxstudio") }.isSuccess
+        loaded = runCatching { System.loadLibrary("fxstudio") }
+            // desktop app: the launcher passes the library's full path (packaged next to the app)
+            .recoverCatching { e -> System.getProperty("fxstudio.library")?.let(System::load) ?: throw e }
+            .isSuccess
         return loaded
     }
 

@@ -155,3 +155,16 @@ class MidiMapper(initial: MidiMap = MidiMap(), private val current: (MidiTarget)
     /** The software moved a value (UI touch): absolute knobs must pick it up again. */
     fun releaseTakeover(t: MidiTarget) { pickedUp -= t }
 }
+
+
+/** midi.json: the user's mapping. */
+class MidiStore(private val file: java.io.File) {
+    fun load(): MidiMap = runCatching { if (file.exists()) MidiMap.decode(file.readText()) else MidiMap() }.getOrDefault(MidiMap())
+    fun save(m: MidiMap) {
+        runCatching {
+            val tmp = java.io.File(file.parentFile, file.name + ".tmp")
+            tmp.writeText(m.encode())
+            com.fxstudio.app.state.moveReplacing(tmp, file)
+        }
+    }
+}

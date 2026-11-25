@@ -33,7 +33,19 @@ internal fun writeAtomic(file: File, text: String) {
     file.parentFile?.mkdirs()
     val tmp = File(file.parentFile, file.name + ".tmp")
     tmp.writeText(text)
-    if (!tmp.renameTo(file)) { file.delete(); tmp.renameTo(file) }
+    moveReplacing(tmp, file)
+}
+
+/**
+ * Renames [from] over [to], replacing it. File.renameTo does not replace an existing file on Windows
+ * (desktop app), so every "write tmp, then rename" save goes through here.
+ */
+internal fun moveReplacing(from: File, to: File): Boolean {
+    if (from.renameTo(to)) return true
+    return runCatching {
+        java.nio.file.Files.move(from.toPath(), to.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+        true
+    }.getOrDefault(false)
 }
 
 /**

@@ -68,6 +68,8 @@ private:
     void* map_ = nullptr;
     size_t mapBytes_ = 0;
     int fd_ = -1;
+    void* winFile_ = nullptr;  // Windows (desktop build): file and mapping handles
+    void* winMap_ = nullptr;
     bool writable_ = false;
     std::vector<int16_t> mem_;  // in-memory variant
 };
