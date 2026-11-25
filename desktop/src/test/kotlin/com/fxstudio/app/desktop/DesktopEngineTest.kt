@@ -131,7 +131,11 @@ class DesktopEngineTest {
 
         // Studio: stems separated from the same track
         graph.scope.launchOnMain { graph.dj.pauseAll(); graph.remix.open(e.id) }
-        waitFor(120_000, "stems") { graph.remix.state.value.stemsReady }
+        waitFor(120_000, "stems") {
+            val st = graph.remix.state.value
+            check(st.error == null) { "Estúdio: ${st.error}" }
+            st.stemsReady
+        }
         assertTrue(graph.remix.state.value.error == null)
         graph.startSource(SourceKind.STUDIO)
         waitFor(5_000, "studio engine") { AudioRuntime.state.value.let { it.running && it.source == SourceKind.STUDIO } }

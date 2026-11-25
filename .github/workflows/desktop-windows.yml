@@ -15,6 +15,12 @@ jobs:
         with: { distribution: temurin, java-version: "21" }
       - name: Testes do desktop (motor real, dispositivo null)
         run: ./gradlew.bat -p desktop test --no-daemon
+      - name: Relatório dos testes (se falhar)
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: relatorio-testes-desktop
+          path: desktop/build/reports/tests/test
       - name: Instalador MSI + versão portátil
         run: ./gradlew.bat -p desktop packageMsi createDistributable --no-daemon
       - name: Zip portátil

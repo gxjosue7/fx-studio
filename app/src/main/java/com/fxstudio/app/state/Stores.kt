@@ -42,8 +42,12 @@ internal fun writeAtomic(file: File, text: String) {
  */
 internal fun moveReplacing(from: File, to: File): Boolean {
     if (from.renameTo(to)) return true
+    if (runCatching { java.nio.file.Files.move(from.toPath(), to.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING) }.isSuccess) return true
+    // Windows: a file still memory-mapped (the DJ track cache right after decoding) cannot be renamed,
+    // but it can be read: copy it and leave the old one for the cache cleanup.
     return runCatching {
-        java.nio.file.Files.move(from.toPath(), to.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+        java.nio.file.Files.copy(from.toPath(), to.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+        from.delete()
         true
     }.getOrDefault(false)
 }
