@@ -1020,6 +1020,7 @@ int main(int argc, char** argv) {
                        {"studio: loops on the deck clock", studiotest::testLoopsOnTheDeckClock},
                        {"studio: loop key lock and fades", studiotest::testLoopKeyLockAndClicks},
                        {"studio: stem separation", studiotest::testStemSeparation},
+                       {"studio: stem separation (realistic voice)", studiotest::testStemSeparationRealistic},
                        {"studio: remix engine", studiotest::testRemixEngine},
                        {"studio: stem files and WAV export", studiotest::testStudioFiles},
                        {"studio: device self-test", studiotest::testStudioSelfTest},
