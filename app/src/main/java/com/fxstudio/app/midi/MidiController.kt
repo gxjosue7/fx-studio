@@ -103,6 +103,7 @@ class MidiController(
             MidiAction.AUTO_LOOP -> if (on) dj.autoLoop(d, 4.0)
             MidiAction.LOOP_EXIT -> if (on) dj.loopExit(d)
             MidiAction.FX_TOGGLE -> if (on) dj.fxSlot(d, t.index).let { s -> dj.setFxEnabled(d, t.index, !s.enabled) }
+            MidiAction.FX_PAD -> if (on) dj.quickFx(d, dj.quickFxId(d, t.index))
             MidiAction.JOG_TOUCH -> dj.jogTouch(d, on)
             MidiAction.JOG -> dj.jogMove(d, c.value / jogTicksPerRev.toDouble())
             MidiAction.PITCH -> dj.setPitch(d, (c.value * 2f - 1f) * dj.state.value.decks[d].pitchRange)

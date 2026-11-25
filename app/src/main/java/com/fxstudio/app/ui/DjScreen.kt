@@ -607,7 +607,9 @@ private fun PerformancePad(graph: AppGraph, d: Int, i: Int, mode: PadMode, shift
             }
         }
     }
-    val fxOn = mode == PadMode.FX && dj.quickFxActive(d, DjFx.QUICK[i].first) && djState.fx.isNotEmpty()
+    val fxId = if (mode == PadMode.FX) dj.quickFxId(d, i) else ""
+    val fxOn = mode == PadMode.FX && dj.quickFxActive(d, fxId) && djState.fx.isNotEmpty()
+    var fxMenu by remember { mutableStateOf(false) }
     val kitPad = drumState.working?.pads?.getOrNull(samplerPad)
     val base = when (mode) {
         PadMode.HOT_CUE -> DjColors.pads[i]
@@ -622,7 +624,7 @@ private fun PerformancePad(graph: AppGraph, d: Int, i: Int, mode: PadMode, shift
         PadMode.LOOP -> LOOP_PADS[i].let { if (it < 1) "1/${(1 / it).toInt()}" else it.toInt().toString() }
         PadMode.ROLL -> if (i == 7) "REV" else ROLL_PADS[i].let { if (it < 1) "1/${(1 / it).toInt()}" else it.toInt().toString() }
         PadMode.JUMP -> JUMP_PADS[i].let { (if (it < 0) "◀" else "▶") + abs(it).toInt() }
-        PadMode.FX -> DjFx.QUICK[i].second
+        PadMode.FX -> dj.quickFxLabel(fxId)
         PadMode.SAMPLER -> kitPad?.let { graph.drums.displayName(it).take(7).uppercase() } ?: "—"
     }
     val on = lit || fxOn
@@ -634,7 +636,7 @@ private fun PerformancePad(graph: AppGraph, d: Int, i: Int, mode: PadMode, shift
                 PadMode.LOOP -> if (dj.fresh(d).loopActive && lit) dj.loopExit(d) else dj.autoLoop(d, LOOP_PADS[i])
                 PadMode.ROLL -> if (i == 7) dj.reverse(d, true) else dj.rollStart(d, ROLL_PADS[i])
                 PadMode.JUMP -> dj.beatJump(d, JUMP_PADS[i])
-                PadMode.FX -> dj.quickFx(d, DjFx.QUICK[i].first)
+                PadMode.FX -> if (shiftNow) fxMenu = true else dj.quickFx(d, fxId)  // SHIFT + pad: choose the effect
                 PadMode.SAMPLER -> if (kitPad != null) graph.drums.trigger(samplerPad, 1f)
             }
         },
@@ -652,6 +654,16 @@ private fun PerformancePad(graph: AppGraph, d: Int, i: Int, mode: PadMode, shift
     ) {
         Text(label, color = if (on) Color.Black else base.copy(alpha = 0.9f), fontSize = if (mode == PadMode.SAMPLER || mode == PadMode.FX) 8.sp else 10.sp,
             fontWeight = FontWeight.Bold, maxLines = 1)
+        if (mode == PadMode.FX) {
+            androidx.compose.material3.DropdownMenu(fxMenu, onDismissRequest = { fxMenu = false }, modifier = Modifier.testTag("dj_fx_menu_${d}_$i")) {
+                Text("FX PAD ${i + 1} · DECK ${if (d == 0) "A" else "B"}", color = Fx.TextDim, fontSize = 10.sp, modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
+                androidx.compose.material3.DropdownMenuItem({ Text("Restaurar os 8 padrões deste deck") }, onClick = { fxMenu = false; dj.resetQuickFx(d) })
+                dj.fxCatalog?.ordered.orEmpty().forEach { def ->
+                    androidx.compose.material3.DropdownMenuItem({ Text(def.name + if (def.id == fxId) "  ✓" else "") },
+                        onClick = { fxMenu = false; dj.setQuickFx(d, i, def.id) })
+                }
+            }
+        }
     }
 }
 

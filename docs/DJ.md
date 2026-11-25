@@ -242,3 +242,6 @@ Muda o andamento sem mudar o tom. Botão **KEY** em cada deck; vale também com 
 
 ### Loops (painel LOOPS)
 - 4 slots com loops dos packs (ou importados): ▶ entra na próxima **batida** ou **compasso** da grade do deck master (ou na hora, sem deck com BPM); ■ para no fim do loop. **KEY** mantém o tom quando o deck tem outro BPM. Detalhes em `docs/SONS.md`.
+
+### FX pads por deck (1.4.1)
+Os 8 FX pads (modo FX dos pads) de cada deck aceitam qualquer um dos 74 efeitos, escolhidos separadamente em A e B: **SHIFT + pad** abre a lista do pad; "Restaurar os 8 padrões deste deck" volta para ECHO, REVERB, FLANGER, PHASER, SWEEP, REPEAT, CRUSH, BRAKE. Fica salvo em `dj.json` (`quickFx`). Trocar o efeito de um pad que está ligado desliga o efeito antigo. No MIDI, **FX PAD 1–8 · deck A/B** toca o efeito escolhido naquele pad.

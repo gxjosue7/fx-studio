@@ -11,10 +11,11 @@ App Android (Kotlin + Jetpack Compose + C++/Oboe + JNI). Repositório: https://g
 - Entregar sempre os APKs (release e debug) em `entregas/` + `LEIA-ME.md` com bytes e SHA-256 (o usuário já ficou chateado quando não vieram).
 - Sem conteúdo protegido de terceiros no repositório (sons, músicas): só conteúdo original ou com licença.
 
-## Estado (versão 1.4.0)
+## Estado (versão 1.4.1)
 - **Modo Independente** (FX Pads, Drum Pads, Drum Machine, kits), **Processar** (rack de 60 efeitos), **Presets**, **Direto**, **Validação** (Laboratório I, D, A, B, C, J).
 - **DJ Mode** (aba DJ, paisagem, tela cheia): 2 decks, BPM/grade automáticos, SYNC, QUANTIZE, ROLL/REV com slip, efeitos por deck e master, sampler (DrumEngine), gravação WAV, **key lock (WSOLA próprio)**, scratch com anti-alias.
 - **1.4.0**: pré-escuta (PFL por canal, SPLIT L/R, USB 4 canais), MIDI (USB/BLE, LEARN, soft takeover), tom Camelot + pré-análise da biblioteca (pausa com deck tocando), aba **Estúdio** (SONS: 11 packs originais gerados pelo app; REMIX: 4 stems por DSP, MUTE/SOLO, FX por stem, tempo + key lock, troca de bateria), DJ › LOOPS (4 loops no relógio do deck), Validação › J › Autoteste 1.4.
+- **1.4.1**: FX pads configuráveis por deck (SHIFT + pad FX; `DjState.quickFx`; MIDI FX_PAD). Motor nativo de DJ FX/Sound FX pronto sem UI (ver `docs/PROXIMA_SESSAO.md`, "EM ANDAMENTO").
 - **Assinatura**: a keystore CN=FX Studio NÃO estava no ambiente da sessão 1.4.0: entregue release sem assinatura + debug com chave do ambiente (ver entregas/LEIA-ME.md). Sem a keystore, não gerar nova chave.
 - **Biblioteca** dentro do DJ Mode e na aba **Biblioteca**: pastas próprias, renomear, mover (menu ou segurar+arrastar), filtro TODOS/PASTAS/ARQUIVOS, deslizar para a direita = carregar no deck que não está tocando.
 

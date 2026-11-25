@@ -100,6 +100,8 @@ data class DjState(
     val fx: List<DjFxSlot> = List(6) { DjFxSlot() },
     val sampler: DjSamplerSettings = DjSamplerSettings(),
     val cue: DjCueSettings = DjCueSettings(),
+    /** Effects on the 8 FX pads of each deck (effect ids); empty / missing = the defaults of [DjFx.QUICK]. */
+    val quickFx: List<List<String>> = emptyList(),
 )
 
 @Serializable

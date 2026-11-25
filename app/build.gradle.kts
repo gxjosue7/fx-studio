@@ -24,8 +24,8 @@ android {
         applicationId = "com.fxstudio.app"
         minSdk = 29          // AudioPlaybackCapture requires Android 10 (API 29)
         targetSdk = 36
-        versionCode = 6
-        versionName = "1.4.0"
+        versionCode = 7
+        versionName = "1.4.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
         ndk {

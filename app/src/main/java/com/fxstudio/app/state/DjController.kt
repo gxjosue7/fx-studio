@@ -636,6 +636,27 @@ class DjController(
         setFxEnabled(d, slot, true)
     }
 
+    /** Effect id on FX pad [i] of deck [d] (the user's choice, else the default list). */
+    fun quickFxId(d: Int, i: Int): String =
+        _state.value.quickFx.getOrNull(d)?.getOrNull(i)?.takeIf { fxCatalog?.def(it) != null } ?: DjFx.QUICK[i.coerceIn(0, DjFx.QUICK.size - 1)].first
+
+    /** Short pad label of an effect (the default label for the default effects, else its name). */
+    fun quickFxLabel(id: String): String = DjFx.QUICK.firstOrNull { it.first == id }?.second ?: (fxCatalog?.def(id)?.name ?: id).uppercase().take(8)
+
+    /** Puts effect [id] on FX pad [i] of deck [d] (each deck has its own 8 pads). */
+    fun setQuickFx(d: Int, i: Int, id: String) {
+        if (d !in 0 until DECKS || i !in DjFx.QUICK.indices || fxCatalog?.def(id) == null) return
+        val old = quickFxId(d, i)
+        if (old != id && quickFxActive(d, old)) quickFx(d, old)  // the effect leaving the pad is switched off
+        edit { s ->
+            val all = List(DECKS) { k -> List(DjFx.QUICK.size) { j -> s.quickFx.getOrNull(k)?.getOrNull(j) ?: DjFx.QUICK[j].first } }
+            s.copy(quickFx = all.mapIndexed { k, l -> if (k == d) l.mapIndexed { j, x -> if (j == i) id else x } else l })
+        }
+    }
+
+    /** Back to the default 8 effects on a deck's FX pads. */
+    fun resetQuickFx(d: Int) = edit { s -> s.copy(quickFx = s.quickFx.mapIndexed { k, l -> if (k == d) emptyList() else l }) }
+
     fun quickFxActive(d: Int, id: String): Boolean = (0 until DjFx.SLOTS).any { fxSlot(d, it).let { s -> s.effectId == id && s.enabled } }
 
     /** Tempo the effects of a target follow (deck tempo; master FX follow the sync master). */

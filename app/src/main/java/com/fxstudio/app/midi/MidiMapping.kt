@@ -15,6 +15,7 @@ enum class MidiAction(val label: String, val kind: Kind, val perDeck: Boolean = 
     AUTO_LOOP("LOOP 4", Kind.BUTTON),
     LOOP_EXIT("SAIR DO LOOP", Kind.BUTTON),
     FX_TOGGLE("FX liga/desliga", Kind.BUTTON, indexed = 2),
+    FX_PAD("FX PAD", Kind.BUTTON, indexed = 8),
     JOG_TOUCH("JOG (toque)", Kind.BUTTON),
     JOG("JOG (giro)", Kind.RELATIVE),
     PITCH("PITCH", Kind.ABSOLUTE),

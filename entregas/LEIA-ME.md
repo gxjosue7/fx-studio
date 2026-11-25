@@ -1,11 +1,12 @@
-# Entregas — FX Studio 1.4.0 (pré-escuta, MIDI, tom, Sound Packs, Remix Studio)
+# Entregas — FX Studio 1.4.1 (FX pads escolhidos por deck) · base 1.4.0
 
 | Arquivo | Bytes | SHA-256 |
 |---|---|---|
-| FX-Studio-debug.apk | 71950523 | 671f490fd4a6ffd9d6d8f1f634db63e946830ec92f33df698c79e4c7500f2635 |
-| FX-Studio-release-unsigned.apk | 9735480 | 7af1262905c9bf325d303a2839a5c8ec0eb579181a9f4674d2cc357a7410b6fb |
+| FX-Studio-debug.apk | 72048827 | 28e97ed11556a6805e4385e7a9f06c61b9fedacf7052369dbb41d39c802fa88a |
+| FX-Studio-release-unsigned.apk | 9817400 | a459ec60eed82ae62b27da532039e14d03a83b70639cffe2a7b6aa652c5a6d2f |
 
-- Versão 1.4.0 (versionCode 6), branch main. Pacote com.fxstudio.app · minSdk 29 · targetSdk 36 · ABIs arm64-v8a, armeabi-v7a, x86_64.
+- Versão 1.4.1 (versionCode 7), branch main.
+- **Novo na 1.4.1:** os 8 FX pads de cada deck podem ter qualquer um dos 74 efeitos, escolhidos separadamente para A e B: **SHIFT + pad FX** abre a lista ("Restaurar os 8 padrões deste deck" volta ao original). A escolha fica salva. No MIDI, a função **FX PAD 1–8** de cada deck (LEARN) toca o efeito daquele pad. Testado no computador; não validado no aparelho. Pacote com.fxstudio.app · minSdk 29 · targetSdk 36 · ABIs arm64-v8a, armeabi-v7a, x86_64.
 
 ## ⚠ Assinatura (leia antes de instalar)
 
