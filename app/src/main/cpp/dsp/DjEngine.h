@@ -31,6 +31,8 @@
 #include "FxSlot.h"
 #include "KeyLock.h"
 #include "LoopPlayer.h"
+#include "DjPerformance.h"
+#include "SfxPlayer.h"
 
 namespace fx {
 
@@ -76,7 +78,8 @@ public:
         kLoopIn, kLoopOut, kLoopExit, kReloop, kAutoLoop, kBeatJump, kJogTouch, kJogMove, kSetCue,
         kRollStart,     // value = beats (loop roll with slip while held)
         kRollEnd,
-        kReverse        // value 1/0; index 1 = slip ("censor": playback resumes where it would have been)
+        kReverse,       // value 1/0; index 1 = slip ("censor": playback resumes where it would have been)
+        kPerf           // index = PerfFx id, value 1 = press / on, 0 = release / off (see DjPerformance.h)
     };
 
     DjEngine();
@@ -119,10 +122,15 @@ public:
         double slip = -1.0;     // seconds where the track continues underneath (roll / censor), -1 = none
         bool synced = false, rolling = false, reverse = false;
         float phaseError = 0.0f;  // follower beat phase error vs master (beats, -0.5..0.5)
+        int motion = -1;          // running motion performance effect (PerfFx id), -1 = none
+        uint32_t perfPost = 0;    // bit k = post effect kPfGate8 + k is on
+        bool tail = false;        // an echo / reverb tail is ringing
     };
     DeckState deckState(int deck) const;
     // Sound Pack loops locked to the beat clock (mixed after the crossfader, before the master FX).
     LoopPlayer& loops() { return loops_; }
+    // Sound FX sampler (16 pads over the music, on the beat clock; mixed with the loops).
+    SfxPlayer& sfx() { return sfx_; }
     float masterPeak() const { return masterPeak_.load(std::memory_order_relaxed); }
     uint32_t staleEvents() const { return stale_.load(std::memory_order_relaxed); }
     void setClockForTest(int64_t (*clock)()) { clock_ = clock ? clock : &steadyNowNs; }
@@ -160,6 +168,10 @@ private:
     bool quantize() const;
     void updateSync();
     void updateClock();
+    void startPerf(Deck& d, int id, bool on);
+    double motionStep(Deck& d);   // speed multiplier of the running motion effect (advances it)
+    void endMotion(Deck& d);
+    double beatSeconds(const Deck& d) const;
 
     float sr_ = 48000.0f;
     bool prepared_ = false;
@@ -181,6 +193,7 @@ private:
     bool clockValid_ = false;
     double clockBeat_ = 0.0, clockBpf_ = 0.0, blockBeat_ = 0.0;
     LoopPlayer loops_;
+    SfxPlayer sfx_;
 };
 
 }  // namespace fx

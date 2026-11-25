@@ -117,6 +117,18 @@ struct DjEngine::Deck {
     float phaseErr = 0.0f;
     KeyLock keyLock;
     float klMix = 0.0f;  // 0 = direct read, 1 = key-locked read (cross-faded over 10 ms)
+    // performance effects
+    int motion = -1;                 // PerfFx id of the running motion effect
+    double mT = 0.0, mDur = 1.0;     // elapsed / nominal duration (output samples)
+    double mFrom = 1.0, mRate = 1.0; // speed when it started, current multiplier
+    bool mHeld = false, mOwnsSlip = false;
+    double mBeat = 0.5;              // seconds per beat when it started
+    TailFx tailFx;
+    PerfPost post;
+    int outRemain = 0, outLen = 1;   // *_OUT: capture window (samples) before the deck stops
+    float tailIn = 0.0f, dryGain = 1.0f;
+    float pubDummy = 0.0f;
+    std::atomic<int> pubMotion{-1}, pubPost{0}, pubTail{0};
     Smoother trim, eqL, eqM, eqH, fader;
     Biquad lp1a[2], lp1b[2], hp1a[2], hp1b[2], lp2a[2], lp2b[2], hp2a[2], hp2b[2], ap2[2];
     std::unique_ptr<Effect> filter;
@@ -206,6 +218,13 @@ void DjEngine::prepare(float sampleRate) {
             d.filterSet = d.get(kFilter);
         }
         for (auto& f : d.fx) f->prepare(sr_, kMaxBlock);
+        d.tailFx.prepare(sr_);
+        d.post.prepare(sr_);
+        d.motion = -1;
+        d.mOwnsSlip = false;
+        d.outRemain = 0;
+        d.tailIn = 0.0f;
+        d.dryGain = 1.0f;
         d.keyLock.prepare(sr_);
         d.klMix = 0.0f;
     }
@@ -225,6 +244,7 @@ void DjEngine::prepare(float sampleRate) {
         pflSm_[k].snap(decks_[k]->get(kPfl) > 0.5f ? 1.0f : 0.0f);
     }
     loops_.prepare(sr_);
+    sfx_.prepare(sr_);
     seenConfig_ = 0;
     prepared_ = true;
 }
@@ -270,6 +290,7 @@ void DjEngine::command(int deck, int cmd, int index, double value) {
 void DjEngine::pauseAll() {
     for (int d = 0; d < kDecks; ++d) command(d, kPause);
     loops_.stopAll();
+    sfx_.stopAll();
 }
 
 FxSlot* DjEngine::fxSlot(int target, int slot) {
@@ -300,6 +321,7 @@ void DjEngine::collect() {
     std::lock_guard<std::mutex> lock(control_);
     retire_.drain();
     loops_.collect();
+    sfx_.collect();
 }
 
 DjEngine::DeckState DjEngine::deckState(int deck) const {
@@ -322,6 +344,9 @@ DjEngine::DeckState DjEngine::deckState(int deck) const {
     s.slip = d.pubSlip.load(std::memory_order_relaxed);
     s.phaseError = d.pubPhaseErr.load(std::memory_order_relaxed);
     s.synced = f & 64; s.rolling = f & 128; s.reverse = f & 256;
+    s.motion = d.pubMotion.load(std::memory_order_relaxed);
+    s.perfPost = (uint32_t)d.pubPost.load(std::memory_order_relaxed);
+    s.tail = d.pubTail.load(std::memory_order_relaxed) != 0;
     return s;
 }
 
@@ -376,10 +401,10 @@ void DjEngine::updateSync() {
         const double speed = tempoM * mult / (double)F.get(kBpm);
         F.effPitch = std::max(-0.5, std::min(0.5, speed - 1.0));
         F.synced = true;
-        const bool fPlay = F.playing && !F.cuePreview && !F.scratching && !F.reverse;
+        const bool fPlay = F.playing && !F.cuePreview && !F.scratching && !F.reverse && F.motion < 0;
         if (fPlay && !F.syncPlaying) F.needSnap = true;  // (re)started: align the phase at once
         F.syncPlaying = fPlay;
-        const bool mPlay = M.playing && !M.cuePreview && !M.scratching && !M.reverse;
+        const bool mPlay = M.playing && !M.cuePreview && !M.scratching && !M.reverse && M.motion < 0;
         if (!fPlay || !mPlay) continue;
         const double posM = M.slipActive ? M.slipPos : M.pos;  // the "real" position under a roll
         const double posF = F.slipActive ? F.slipPos : F.pos;
@@ -406,7 +431,7 @@ void DjEngine::updateClock() {
     const Deck* order[2] = {decks_[m].get(), decks_[1 - m].get()};
     for (const Deck* dp : order) {
         const Deck& d = *dp;
-        if (!hasGrid(d) || !d.playing || d.cuePreview || d.scratching || (d.reverse && !d.slipActive)) continue;
+        if (!hasGrid(d) || !d.playing || d.cuePreview || d.scratching || (d.reverse && !d.slipActive) || (d.motion >= 0 && !d.slipActive)) continue;
         const double pos = d.slipActive ? d.slipPos : d.pos;
         clockBeat_ = beatAt(d, pos);
         clockBpf_ = (double)d.track->sampleRate() / sr_ * (1.0 + d.effPitch) * (1.0 + d.syncCorr) * (1.0 + d.nudge) / beatLen(d);
@@ -469,7 +494,8 @@ void DjEngine::handle(Deck& d, const Event& e) {
             }
             break;
         }
-        case kPause: d.playing = false; d.cuePreview = false; break;
+        case kPerf: startPerf(d, e.index, e.value > 0.5); break;
+        case kPause: d.playing = false; d.cuePreview = false; if (d.motion >= 0) endMotion(d); break;
         case kPlayPause:
             if (d.playing && !d.cuePreview) d.playing = false;
             else if (d.track) { d.playing = true; d.cuePreview = false; }
@@ -577,6 +603,154 @@ void DjEngine::handle(Deck& d, const Event& e) {
     }
 }
 
+
+// ------------------------------------------------------------------------------------------------
+// performance effects (audio thread)
+
+double DjEngine::beatSeconds(const Deck& d) const {
+    if (!hasGrid(d)) return 0.5;
+    return 60.0 / ((double)d.get(kBpm) * (1.0 + d.effPitch));
+}
+
+void DjEngine::startPerf(Deck& d, int id, bool on) {
+    if (id < 0 || id >= kPfCount) return;
+    const double pos = d.slipActive ? d.slipPos : d.pos;
+    if (perfIsPost(id)) {
+        d.post.set(id, on, hasGrid(d) ? beatAt(d, pos) : 0.0);
+        return;
+    }
+    if (perfIsOut(id)) {
+        if (!on || !d.track || !d.playing || d.cuePreview) return;
+        const int mode = id == kPfEchoOut ? TailFx::kEcho : id == kPfDelayOut ? TailFx::kPingPong : id == kPfSpiralEcho ? TailFx::kSpiral : TailFx::kReverb;
+        d.tailFx.start(mode, beatSeconds(d));
+        d.outLen = d.outRemain = std::max(64, (int)(beatSeconds(d) * (id == kPfReverbOut ? 0.5 : 0.25) * sr_));
+        d.tailIn = 1.0f;
+        return;
+    }
+    // ---- motion ----
+    if (!on) {
+        if (d.motion != id) return;
+        d.mHeld = false;
+        if (id == kPfBrakeHold) {  // spin back up quickly, then land where the track would be
+            d.motion = kPfBrakeHold;
+            d.mT = 0.0;
+            d.mDur = 0.06 * sr_;
+            d.mFrom = -1.0;  // marks the release ramp
+        } else if (id == kPfPitchDrop || id == kPfPitchRise || id == kPfScratch) {
+            endMotion(d);
+            if (d.slipActive && !d.rolling && !d.censor) { d.slipActive = false; jumpTo(d, d.slipPos); }
+        }
+        return;
+    }
+    if (!d.track) return;
+    const bool startFromStop = id == kPfStartStop && (!d.playing || d.cuePreview);
+    if (!startFromStop && (!d.playing || d.cuePreview || d.scratching)) return;
+    if (d.motion >= 0) endMotion(d);
+    d.motion = id;
+    d.mT = 0.0;
+    d.mHeld = true;
+    d.mFrom = 1.0;
+    d.mRate = 1.0;
+    d.mBeat = beatSeconds(d);
+    const double beat = std::max(0.25, d.mBeat) * sr_;  // samples per beat (never absurdly short)
+    switch (id) {
+        case kPfVinylBrake: d.mDur = 1.0 * beat; break;
+        case kPfQuickBrake: d.mDur = 0.25 * beat; break;
+        case kPfSlowBrake: d.mDur = 4.0 * beat; break;
+        case kPfBrakeHold: d.mDur = 0.5 * beat; break;
+        case kPfBrakeEcho: d.mDur = 2.0 * beat; break;
+        case kPfTurntableStop: d.mDur = 1.4 * sr_; break;
+        case kPfStartStop: d.mDur = startFromStop ? 0.45 * sr_ : 0.8 * sr_; d.mFrom = startFromStop ? 0.0 : 1.0; break;
+        case kPfBackspin: d.mDur = std::max(0.35 * sr_, 1.0 * beat); break;
+        case kPfSpinback: case kPfSpinbackEcho: d.mDur = std::max(0.6 * sr_, 2.0 * beat); break;
+        case kPfReverseSpin: d.mDur = 2.0 * beat; break;
+        case kPfRewind: d.mDur = 0.9 * sr_; break;
+        case kPfTapeRewind: d.mDur = 1.1 * sr_; break;
+        case kPfScratchRewind: d.mDur = 1.2 * sr_; break;
+        case kPfPitchDrop: case kPfPitchRise: d.mDur = 1.0 * beat; break;
+        case kPfScratch: d.mDur = 0.5 * beat; break;  // one scratch cycle
+        default: d.mDur = beat; break;
+    }
+    if (startFromStop) { d.playing = true; d.cuePreview = false; d.playGain = 1.0f; d.mRate = 0.0; }
+    // effects that come back to the music in time keep the track running underneath (slip)
+    const bool slip = id == kPfBrakeHold || id == kPfBackspin || id == kPfPitchDrop || id == kPfPitchRise || id == kPfScratch;
+    d.mOwnsSlip = false;
+    if (slip && !d.slipActive) { d.slipActive = true; d.slipPos = d.pos; d.mOwnsSlip = true; }
+    if (id == kPfBrakeEcho || id == kPfSpinbackEcho) { d.tailFx.start(TailFx::kEcho, d.mBeat); d.tailIn = 1.0f; }
+    if (id == kPfSpinback) { d.tailFx.start(TailFx::kReverb, d.mBeat); d.tailIn = 1.0f; }
+    d.needSnap = true;
+}
+
+void DjEngine::endMotion(Deck& d) {
+    if (d.motion == kPfBrakeEcho || d.motion == kPfSpinback || d.motion == kPfSpinbackEcho) d.tailIn = 0.0f;
+    if (d.mOwnsSlip && d.slipActive && !d.rolling && !d.censor) {
+        // resolved by the caller (jump) or abandoned (pause): the track position stays where the motion left it
+    }
+    d.mOwnsSlip = false;
+    d.motion = -1;
+    d.mRate = 1.0;
+    d.needSnap = true;
+}
+
+double DjEngine::motionStep(Deck& d) {
+    const double u = d.mT / std::max(1.0, d.mDur);
+    const double uc = std::min(1.0, u);
+    double r = 1.0;
+    enum { kNone, kPause, kSlip, kContinue, kBar } end = kNone;
+    switch (d.motion) {
+        case kPfVinylBrake: case kPfBrakeEcho: r = 1.0 - uc; if (u >= 1.0) end = kPause; break;
+        case kPfQuickBrake: r = std::pow(1.0 - uc, 0.7); if (u >= 1.0) end = kPause; break;
+        case kPfSlowBrake: r = 0.5 * (1.0 + std::cos(kPi * uc)); if (u >= 1.0) end = kPause; break;
+        case kPfBrakeHold:
+            if (d.mFrom < 0.0) { r = uc; if (u >= 1.0) end = kSlip; }  // release ramp
+            else r = 1.0 - uc;                                         // brake, then held at standstill
+            break;
+        case kPfTurntableStop: r = std::pow(1.0 - uc, 1.5) * (1.0 + 0.012 * std::sin(2.0 * kPi * 2.7 * d.mT / sr_)); if (u >= 1.0) end = kPause; break;
+        case kPfStartStop:
+            if (d.mFrom <= 0.0) { r = std::sqrt(uc); if (u >= 1.0) end = kContinue; }  // motor start
+            else { r = std::pow(1.0 - uc, 1.5); if (u >= 1.0) end = kPause; }       // power off
+            break;
+        case kPfBackspin: case kPfSpinback: case kPfSpinbackEcho: {
+            const double peak = d.motion == kPfBackspin ? -3.5 : -3.0;
+            if (uc < 0.06) r = 1.0 + (peak - 1.0) * (uc / 0.06);  // the hand pulls the record back
+            else r = peak * std::pow(1.0 - (uc - 0.06) / 0.94, 1.6);
+            if (u >= 1.0) end = d.motion == kPfBackspin ? kSlip : kPause;
+            break;
+        }
+        case kPfReverseSpin: r = -std::pow(1.0 - uc, 0.8); if (u >= 1.0) end = kPause; break;
+        case kPfRewind: r = -(1.0 + 7.0 * uc * uc); if (u >= 1.0) end = kBar; break;
+        case kPfTapeRewind:
+            r = uc < 0.15 ? 1.0 - uc / 0.15 : -8.0 * std::pow((uc - 0.15) / 0.85, 1.5);
+            if (u >= 1.0) end = kBar;
+            break;
+        case kPfScratchRewind:
+            r = uc < 0.5 ? 3.0 * std::sin(2.0 * kPi * 4.0 * uc) : -(2.0 + 16.0 * (uc - 0.5));
+            if (u >= 1.0) end = kBar;
+            break;
+        case kPfPitchDrop: { const double s = uc * uc * (3.0 - 2.0 * uc); r = 1.0 - 0.5 * s; break; }  // held until release
+        case kPfPitchRise: r = 1.0 + uc * uc; break;
+        case kPfScratch: { const double ph = u - std::floor(u); r = 3.2 * std::sin(2.0 * kPi * ph); break; }  // loops while held
+        default: end = kContinue; break;
+    }
+    d.mRate = r;
+    d.mT += 1.0;
+    if (end != kNone) {
+        const bool owned = d.mOwnsSlip;
+        endMotion(d);
+        if (end == kPause) {
+            d.playing = false;
+            d.playGain = 0.0f;
+            if (owned && d.slipActive && !d.rolling && !d.censor) d.slipActive = false;
+        } else if (end == kSlip) {
+            if (d.slipActive && !d.rolling && !d.censor) { d.slipActive = false; jumpTo(d, d.slipPos); }
+        } else if (end == kBar && hasGrid(d)) {
+            const double bt = std::floor(beatAt(d, d.pos) / 4.0 + 1e-6) * 4.0;  // land on the bar at or before the rewind's end
+            jumpTo(d, std::max(0.0, frameAt(d, std::max(0.0, bt))));
+        }
+    }
+    return r;
+}
+
 void DjEngine::renderDeck(Deck& d, float* l, float* r, int n) {
     std::fill(l, l + n, 0.0f);
     std::fill(r, r + n, 0.0f);
@@ -605,6 +779,8 @@ void DjEngine::renderDeck(Deck& d, float* l, float* r, int n) {
             d.vel += (want - d.vel) * 0.02;
             step = d.vel;
             if (d.autoScratch && ++d.idle > (int)(0.15f * sr_) && std::fabs(err) < 1.0) { d.scratching = false; d.autoScratch = false; d.vel = 0.0; }
+        } else if (d.motion >= 0) {
+            step = base * motionStep(d);  // brake / spin / rewind / pitch curves (may end the motion)
         } else {
             step = base * (1.0 + d.nudge);
             if (d.reverse) step = -step;
@@ -612,7 +788,7 @@ void DjEngine::renderDeck(Deck& d, float* l, float* r, int n) {
         if (!complete && d.pos + std::fabs(step) + 4.0 >= (double)avail) { d.buffering = true; continue; }  // decoder behind: wait
         float a, b;
         readFrame(pcm, avail, d.pos, a, b);
-        if (d.scratching) {  // fast scratch: blend in the anti-aliased read (only above 1.25x of the track rate)
+        if (d.scratching || d.motion >= 0) {  // fast scratch / spin: blend in the anti-aliased read (only above 1.25x of the track rate)
             const double rel = std::fabs(step) * sr_ / (double)t.sampleRate();
             if (rel > 1.25) {
                 float ba, bb;
@@ -621,6 +797,11 @@ void DjEngine::renderDeck(Deck& d, float* l, float* r, int n) {
                 a += (ba - a) * w;
                 b += (bb - b) * w;
             }
+        }
+        if (d.motion >= 0) {  // near standstill a record is silent (and a fixed read position would be DC)
+            const float mg = (float)std::min(1.0, std::fabs(d.mRate) / 0.12);
+            a *= mg;
+            b *= mg;
         }
         if (d.xfRemain > 0) {
             float oa, ob;
@@ -632,7 +813,7 @@ void DjEngine::renderDeck(Deck& d, float* l, float* r, int n) {
             --d.xfRemain;
         }
         // key lock: normal forward playback only (scratch / reverse / cue preview stay direct, like a CDJ)
-        const bool klWant = klOn && !d.scratching && !d.reverse && step > 0.0;
+        const bool klWant = klOn && !d.scratching && !d.reverse && d.motion < 0 && step > 0.0;
         if (klWant && d.klMix <= 0.0f) d.keyLock.reset();
         d.klMix = klWant ? std::min(1.0f, d.klMix + klStep) : std::max(0.0f, d.klMix - klStep);
         if (d.klMix > 0.0f) {
@@ -693,6 +874,10 @@ void DjEngine::processBlock(float* outL, float* outR, int n, float* cueL, float*
                 d.needSnap = true;
                 d.syncCorr = 0.0;
                 d.keyLock.reset();
+                d.motion = -1;
+                d.mOwnsSlip = false;
+                d.outRemain = 0;
+                d.dryGain = 1.0f;
             }
         }
     }
@@ -711,7 +896,7 @@ void DjEngine::processBlock(float* outL, float* outR, int n, float* cueL, float*
             if (now == 0) now = clock_();
             // releases are never dropped (a lost "release" would leave a deck scratching / rolling / reversed)
             const bool silencing = e.cmd == kPause || e.cmd == kCueUp || (e.cmd == kJogTouch && e.value < 0.5) || e.cmd == kRollEnd ||
-                                   (e.cmd == kReverse && e.value < 0.5);
+                                   (e.cmd == kReverse && e.value < 0.5) || (e.cmd == kPerf && e.value < 0.5);
             if (!silencing && now - e.ns > kMaxEventAgeNs) { stale_.fetch_add(1, std::memory_order_relaxed); continue; }
             handle(*decks_[e.deck], e);
         }
@@ -749,6 +934,31 @@ void DjEngine::processBlock(float* outL, float* outR, int n, float* cueL, float*
         }
         const float tempo = (float)((d.get(kBpm) > 1.0f ? d.get(kBpm) : 120.0f) * (1.0 + d.effPitch) * (1.0 + d.syncCorr));
         for (auto& f : d.fx) f->process(l, r, n, false, tempo, dryL_, dryR_, tail);
+        // ---- performance post effects and echo / reverb tails ----
+        {
+            const double tsr0 = d.track ? d.track->sampleRate() : sr_;
+            const double bpf = hasGrid(d) ? tsr0 / sr_ * (1.0 + d.effPitch) * (1.0 + d.syncCorr) / beatLen(d) : 0.0;
+            const double b0 = hasGrid(d) ? beatAt(d, d.slipActive ? d.slipPos : d.pos) - (double)n * bpf : 0.0;
+            d.post.process(l, r, n, b0, bpf);
+            if (d.outRemain > 0) {  // *_OUT: dry fades over the capture window, then the deck stops
+                d.outRemain -= n;
+                d.dryGain = std::max(0.0f, (float)d.outRemain / (float)d.outLen);
+                if (d.outRemain <= 0) { d.tailIn = 0.0f; d.playing = false; d.cuePreview = false; d.outRemain = 0; }
+            } else if (d.dryGain < 1.0f && !d.playing && d.playGain <= 0.0f) {
+                d.dryGain = 1.0f;  // the next PLAY sounds normal
+            }
+            if (d.tailFx.active() || d.tailIn > 0.0f) {
+                float tl[kMaxBlock] = {}, tr[kMaxBlock] = {};
+                d.tailFx.setTempo(beatSeconds(d));
+                d.tailFx.process(l, r, d.tailIn, tl, tr, n);
+                for (int i = 0; i < n; ++i) { l[i] = l[i] * d.dryGain + tl[i]; r[i] = r[i] * d.dryGain + tr[i]; }
+            } else if (d.dryGain < 1.0f) {
+                for (int i = 0; i < n; ++i) { l[i] *= d.dryGain; r[i] *= d.dryGain; }
+            }
+            d.pubMotion.store(d.motion, std::memory_order_relaxed);
+            d.pubPost.store((int)d.post.mask(), std::memory_order_relaxed);
+            d.pubTail.store(d.tailFx.active() ? 1 : 0, std::memory_order_relaxed);
+        }
         if (cueL) {  // pre-fader listen: what the deck sounds like before its channel fader
             std::copy(l, l + n, preL_[k]);
             std::copy(r, r + n, preR_[k]);
@@ -811,6 +1021,10 @@ void DjEngine::processBlock(float* outL, float* outR, int n, float* cueL, float*
     }
     (void)ml; (void)mr;
     loops_.render(sumL, sumR, n, clockValid_, blockBeat_, clockBpf_);
+    {
+        const Deck& cd = *decks_[globals_[kSyncMaster].load(std::memory_order_relaxed) > 0.5f ? 1 : 0];
+        sfx_.render(sumL, sumR, n, clockValid_, blockBeat_, clockBpf_, beatSeconds(cd));
+    }
     // master FX follow the sync master's current tempo
     const Deck& md = *decks_[globals_[kSyncMaster].load(std::memory_order_relaxed) > 0.5f ? 1 : 0];
     const float mtempo = (float)((md.get(kBpm) > 1.0f ? md.get(kBpm) : 120.0f) * (1.0 + md.effPitch) * (1.0 + md.syncCorr));
