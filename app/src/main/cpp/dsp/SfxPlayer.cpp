@@ -217,14 +217,13 @@ void SfxPlayer::render(float* l, float* r, int n, bool clockValid, double beat, 
             double pos;
             if (v.synced && clockValid) pos = (b - v.startBeat) / (double)s.beats * frames;
             else pos = v.pos;
-            if (v.looping && pos >= frames) {
-                if (v.synced && clockValid) pos = std::fmod(pos, frames);
-                else { v.pos = std::fmod(v.pos, frames); pos = v.pos; }
+            const double span = frames - 1.0;  // last readable start (linear read uses k + 1)
+            if (v.looping && pos >= span) {
+                if (v.synced && clockValid) pos = std::fmod(pos, span);
+                else { v.pos = std::fmod(v.pos, span); pos = v.pos; }
             }
-            if (pos >= frames - 1.0 || (v.maxLen > 0 && v.played >= v.maxLen && v.target > 0.0f)) {
-                if (pos >= frames - 1.0) { v.on = false; break; }
-                fade(v, 10.0f);
-            }
+            if (pos >= span) { v.on = false; break; }  // a one shot (or a loop that was asked to finish) ended
+            if (v.maxLen > 0 && v.played >= v.maxLen && v.target > 0.0f) fade(v, 10.0f);
             const int64_t k = (int64_t)pos;
             const float f = (float)(pos - (double)k);
             const float* q = s.st.data() + k * 2;

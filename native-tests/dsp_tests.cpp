@@ -949,6 +949,7 @@ static void testPads() {
 #include "cue_tests.inc"
 #include "key_tests.inc"
 #include "studio_tests.inc"
+#include "perf_sfx_tests.inc"
 
 int main(int argc, char** argv) {
     const char* dump = argc > 1 ? argv[1] : nullptr;
@@ -1021,7 +1022,12 @@ int main(int argc, char** argv) {
                        {"studio: stem separation", studiotest::testStemSeparation},
                        {"studio: remix engine", studiotest::testRemixEngine},
                        {"studio: stem files and WAV export", studiotest::testStudioFiles},
-                       {"studio: device self-test", studiotest::testStudioSelfTest}};
+                       {"studio: device self-test", studiotest::testStudioSelfTest},
+                       {"perf: brakes, spins, rewind, pitch", perftest::testBrakesAndSpins},
+                       {"perf: out tails, gate, sweeps", perftest::testOutTailsAndPost},
+                       {"sfx: catalog", perftest::testSfxCatalog},
+                       {"sfx: sampler", perftest::testSfxPlayer},
+                       {"sfx: never touches the decks", perftest::testSfxNeverTouchesTheDecks}};
     std::printf("[drums: catalog json]\n");
     drumtest::testCatalogJson(drumDump);
     for (const auto& t : tests) {
