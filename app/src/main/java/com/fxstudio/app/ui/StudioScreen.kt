@@ -136,7 +136,8 @@ private fun RemixPanel(graph: AppGraph, actions: UiActions) {
                     Note(if (s.separating) "Separando ${(s.progress * 100).toInt()}% (o resto do app continua funcionando)" else "Vocal · bateria · baixo · outros (DSP no aparelho)")
                 }
                 if (s.separating) LinearProgressIndicator(progress = { s.progress }, modifier = Modifier.fillMaxWidth(), color = Fx.Violet)
-                Note("Separação por DSP (HPSS + imagem estéreo): boa para tirar/realçar bateria, baixo e voz central; não é tão limpa quanto IA (ver docs/REMIX.md).")
+                Note("Enquanto separa, a música toca inteira no canal \"Outros\": Vocal, Bateria e Baixo começam a funcionar quando chegar a 100%.", Fx.Amber)
+                Note("Separação por DSP no aparelho (HPSS em dois estágios + imagem estéreo). Reduz bem baixo, bastante a voz e parte da bateria; não zera como os apps com IA (ver docs/REMIX.md).")
             }
             // transport
             Row(verticalAlignment = Alignment.CenterVertically) {

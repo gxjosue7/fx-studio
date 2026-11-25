@@ -1,11 +1,12 @@
-# Entregas — FX Studio 1.5.0 (DJ FX: pads PERF e SFX)
+# Entregas — FX Studio 1.5.1 (Remix corrigido) · base 1.5.0 (DJ FX: pads PERF e SFX)
 
 | Arquivo | Bytes | SHA-256 |
 |---|---|---|
-| FX-Studio-debug.apk | 72589499 | bdc1c931fdfb576c98d8abb496d722392312d55e0fa21a01c90efc5efe872c59 |
-| FX-Studio-release.apk | 10186040 | b5dd44d638840863aff5939e31cea47fceaf345cc6832feffed73bf549d8a568 |
+| FX-Studio-debug.apk | 72589499 | e09d2490b9070cceaf6dcae156f9a103b82d746dfe20c8308ee2f6a947589515 |
+| FX-Studio-release.apk | 10186040 | 14773c7c6efb2b40a13f3eed2b51f1c0d5417e4413edb76015a3bca7d26bd294 |
 
-- Versão 1.5.0 (versionCode 8), branch main.
+- Versão 1.5.1 (versionCode 9), branch main.
+- **Novo na 1.5.1 (Estúdio › REMIX):** a separação começa sozinha ao abrir a faixa; Vocal/Bateria/Baixo avisam até os stems ficarem prontos (antes ficavam mudos, sem efeito); separador novo (HPSS em dois estágios + planura espectral): no teste com voz realista, silenciar o VOCAL agora remove 5,3 dB da voz (antes 0,6 dB) e a BATERIA 2,9 dB (antes −1,0 dB). Stems antigos são refeitos. Sem IA a voz cai, mas não some — detalhes e benchmark em `docs/REMIX.md`. Testado no computador; não ouvido no aparelho.
 - **Novo na 1.5.0:** modo de pads **PERF** (28 efeitos de performance por deck: brakes, backspin, spinback, rewind, pitch drop, echo out, gate, sweeps…) e **SFX** (16 pads de sons por cima da música — 74 sons sintetizados pelo app em bancos FUNK SUBMUNDO, MANDELÃO, FUNK 150, FUNK RAVE, TRANSITIONS, DJ SIGNATURE FX, SIRENS & IMPACTS, PERSONAL SOUNDS; importação). Painéis SOUND FX e PERFORMANCE em FX · SAMPLER. Detalhes em `docs/DJ_FX.md`. Testado no computador (5036 verificações nativas, 171 testes JVM); não validado no aparelho.
 - **Novo na 1.4.1:** os 8 FX pads de cada deck podem ter qualquer um dos 74 efeitos, escolhidos separadamente para A e B: **SHIFT + pad FX** abre a lista ("Restaurar os 8 padrões deste deck" volta ao original). A escolha fica salva. No MIDI, a função **FX PAD 1–8** de cada deck (LEARN) toca o efeito daquele pad. Testado no computador; não validado no aparelho. Pacote com.fxstudio.app · minSdk 29 · targetSdk 36 · ABIs arm64-v8a, armeabi-v7a, x86_64.
 

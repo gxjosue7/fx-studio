@@ -11,12 +11,13 @@ App Android (Kotlin + Jetpack Compose + C++/Oboe + JNI). Repositório: https://g
 - Entregar sempre os APKs (release e debug) em `entregas/` + `LEIA-ME.md` com bytes e SHA-256 (o usuário já ficou chateado quando não vieram).
 - Sem conteúdo protegido de terceiros no repositório (sons, músicas): só conteúdo original ou com licença.
 
-## Estado (versão 1.5.0)
+## Estado (versão 1.5.1)
 - **Modo Independente** (FX Pads, Drum Pads, Drum Machine, kits), **Processar** (rack de 60 efeitos), **Presets**, **Direto**, **Validação** (Laboratório I, D, A, B, C, J).
 - **DJ Mode** (aba DJ, paisagem, tela cheia): 2 decks, BPM/grade automáticos, SYNC, QUANTIZE, ROLL/REV com slip, efeitos por deck e master, sampler (DrumEngine), gravação WAV, **key lock (WSOLA próprio)**, scratch com anti-alias.
 - **1.4.0**: pré-escuta (PFL por canal, SPLIT L/R, USB 4 canais), MIDI (USB/BLE, LEARN, soft takeover), tom Camelot + pré-análise da biblioteca (pausa com deck tocando), aba **Estúdio** (SONS: 11 packs originais gerados pelo app; REMIX: 4 stems por DSP, MUTE/SOLO, FX por stem, tempo + key lock, troca de bateria), DJ › LOOPS (4 loops no relógio do deck), Validação › J › Autoteste 1.4.
 - **1.4.1**: FX pads configuráveis por deck (SHIFT + pad FX; `DjState.quickFx`; MIDI FX_PAD).
 - **1.5.0**: DJ FX e Sound FX (`docs/DJ_FX.md`): pads **PERF** (28 efeitos: brakes, spins, rewinds, pitch, echo out, gate, sweeps; `DjPerformance`, `DjEngine::motionStep`, comando `kPerf`) e **SFX** (sampler de 16 pads `SfxPlayer`, 74 sons sintetizados `SfxFactory`, bancos `SfxController`/`sfx.json`), painéis SOUND FX e PERFORMANCE, MIDI.
+- **1.5.1**: Remix corrigido — separação automática ao abrir a faixa, canais Vocal/Bateria/Baixo bloqueados com aviso até os stems ficarem prontos, separador HPSS em dois estágios + planura espectral (voz removida 0,6 → 5,3 dB no teste realista); stems em pasta `v2`. Ver `docs/REMIX.md`.
 - **Assinatura**: a keystore CN=FX Studio não existe no ambiente nem no Git. Desde 1.4.1 a release é assinada com a chave debug do ambiente (fallback do build.gradle quando falta `keystore.properties`), certificado SHA-256 19a97603…: NUNCA entregar APK sem assinatura. Criar chave nova foi bloqueado (regra de não trocar a chave).
 - **Biblioteca** dentro do DJ Mode e na aba **Biblioteca**: pastas próprias, renomear, mover (menu ou segurar+arrastar), filtro TODOS/PASTAS/ARQUIVOS, deslizar para a direita = carregar no deck que não está tocando.
 
@@ -33,8 +34,8 @@ App Android (Kotlin + Jetpack Compose + C++/Oboe + JNI). Repositório: https://g
 - Pior callback do key lock: ~125 µs/deck no computador; no aparelho só vale após o autoteste do modo J.
 
 ## Como testar
-- Nativo: `cd native-tests && cmake -S . -B build && cmake --build build -j4 && build/dsp_tests` (filtro `FX_ONLY="nome"`). Atual: 4953 verificações.
-- JVM/Robolectric: `./gradlew --offline -q :app:testDebugUnitTest` (rodar em segundo plano: passa do limite de 600 s em primeiro plano). Atual: 163 testes. Ambiente novo: instalar SDK/NDK (cmdline-tools → platforms;android-36, build-tools;36.0.0, ndk;27.3.13750724, cmake;3.22.1), `local.properties` com `sdk.dir`, primeiro build online (Maven Central dá 429 às vezes: repetir); o Robolectric baixa `android-all-instrumented` (~200 MB) para `~/.m2`.
+- Nativo: `cd native-tests && cmake -S . -B build && cmake --build build -j4 && build/dsp_tests` (filtro `FX_ONLY="nome"`). Atual: ~5040 verificações.
+- JVM/Robolectric: `./gradlew --offline -q :app:testDebugUnitTest` (rodar em segundo plano: passa do limite de 600 s em primeiro plano). Atual: 171 testes. Ambiente novo: instalar SDK/NDK (cmdline-tools → platforms;android-36, build-tools;36.0.0, ndk;27.3.13750724, cmake;3.22.1), `local.properties` com `sdk.dir`, primeiro build online (Maven Central dá 429 às vezes: repetir); o Robolectric baixa `android-all-instrumented` (~200 MB) para `~/.m2`.
 - Teste de UI com corrotina que volta para a Main (Robolectric com looper pausado): usar `pumpUntil` (StudioUiTest.kt), não `compose.waitUntil`.
 - Lições: `AlertDialog` com `BasicTextField` no slot de texto trava o Robolectric/Compose (medição intrínseca): usar `Dialog` próprio. No teste de UI, não usar `runBlocking` na main nem `withContext(Main)` no DjLab.
 - Build: `./gradlew :app:assembleRelease :app:assembleDebug` (sem `-PunsignedRelease`: assina); conferir o certificado do APK com `apksigner verify --print-certs`.

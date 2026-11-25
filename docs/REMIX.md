@@ -40,6 +40,33 @@ SDR por stem: vocal 7,6 dB · bateria 4,0 dB · baixo 15,1 dB · outros 9,1 dB. 
 - **Faixa mono**: não há pista estéreo; toda a região média harmônica vira "vocal".
 - Para tirar a bateria e colocar outra (o caso principal), o resultado é bom: o chimbal cai > 12 dB e os transientes saem quase todos.
 
+## 1.5.1: benchmark e correção ("mexi no vocal e nada mudou")
+
+**Relato do uso real:** ao baixar o Vocal, a Bateria ou o Baixo, nada mudava; só o "Outros" mexia, e baixava a música toda.
+
+**Causas encontradas:**
+1. **Uso:** antes de apertar SEPARAR, a faixa inteira toca no canal "Outros", e Vocal/Bateria/Baixo aceitavam toques sem efeito, sem avisar. Agora a separação **começa sozinha** ao abrir a faixa; até chegar a 100% os três canais recusam o toque com aviso, e a tela explica isso.
+2. **Algoritmo:** o HPSS de um estágio só chamava de "voz" o que era sustentado **e** no centro. Voz real tem sílabas e vibrato: varia no tempo e era classificada como bateria. Num sinal de teste com voz realista (sílabas, vibrato de 6 %, teclado sustentado no centro), silenciar o VOCAL tirava só **0,6 dB** da voz e silenciar a BATERIA tirava **−1,0 dB** — exatamente o "não mudou nada".
+
+**Como os apps fazem:** djay (Neural Mix), Serato Stems, rekordbox (Track Separation), VirtualDJ (Stems) e Moises usam **redes neurais treinadas**, no aparelho ou na nuvem. Sem IA, a técnica de referência é o **HPSS em dois estágios** (Fitzgerald; Tachibana et al. para voz cantada): uma escala longa separa o que é sustentado (baixo, teclados) do que varia (voz, melodia) e uma escala curta separa a voz da bateria.
+
+**O que mudou no separador (`StemSeparator.cpp`):**
+- medianas no tempo em duas escalas (0,36 s e 58 ms) + mediana em frequência;
+- a parte que varia no tempo é dividida pela **planura espectral**: a voz tem picos harmônicos e vai para o Vocal; o ruído plano (caixa, chimbal) vai para a Bateria;
+- na região grave, o que é curto e muda (bumbo) vai para a Bateria e o que é sustentado fica no Baixo;
+- o peso do centro estéreo ficou suave (a voz tem reverb nas laterais), e as máscaras foram "afiadas" (expoente 1,5);
+- os stems feitos pelo separador antigo são refeitos (pasta `v2`).
+
+| Sinal de teste | Antes (1.5.0) | Agora (1.5.1) |
+|---|---|---|
+| Voz realista: silenciar VOCAL remove | 0,6 dB | **5,3 dB** |
+| Silenciar BATERIA remove | −1,0 dB | **2,9 dB** |
+| Silenciar BAIXO remove | 14,9 dB | **15,1 dB** |
+| Teste antigo (voz de tom fixo): SDR vocal / bateria / baixo / outros | 7,6 / 4,0 / 15,1 / 9,1 dB | 4,4 / 4,2 / 15,2 / 5,8 dB |
+| Velocidade (computador) | ~18× tempo real | ~11× tempo real |
+
+**Limites que continuam (honestamente):** sem IA, a voz cai cerca de 5 dB (fica mais baixa e "atrás", não some), a bateria cai pouco quando o bumbo divide frequência com o baixo, e teclados no centro vazam para o Vocal. Para "tirar a voz" de verdade, o caminho é um modelo de IA (ver o estudo acima e `docs/PROXIMA_SESSAO.md`). Nada disso foi ouvido no Redmi ainda.
+
 ## Desempenho
 
 | Medida | Computador (x86, host) | Redmi Note 13 4G |

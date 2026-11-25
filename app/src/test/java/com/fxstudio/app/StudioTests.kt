@@ -234,16 +234,14 @@ class StudioTests {
             drums = drums, fxIndex = { if (it == "echo") 3 else null })
         remix.open(e.id); advanceUntilIdle()
         var s = remix.state.value
-        assertEquals("Song", s.title); assertFalse(s.preparing); assertFalse(s.stemsReady); assertNull(s.error)
-        assertTrue("mix loaded without stems", bridge.remixLoads.last().first != 0L && bridge.remixLoads.last().second == null)
+        assertEquals("Song", s.title); assertFalse(s.preparing); assertNull(s.error)
         assertEquals(128f, bridge.last(StudioBridge.R_GRID))
-        remix.setReplaceDrums(true)
-        assertTrue(remix.message.value!!.contains("Separe"))
-        remix.separate(); advanceUntilIdle()
-        s = remix.state.value
+        // opening separates by itself: vocal / drums / bass work without an extra step
         assertTrue(s.stemsReady); assertEquals(1f, s.progress)
         assertEquals(1, bridge.separations)
         assertEquals(4, bridge.remixLoads.last().second!!.count { it != 0L })
+        remix.separate(); advanceUntilIdle()
+        assertEquals("already separated: nothing to do", 1, bridge.separations)
         // re-opening finds the stems on disk (no second separation)
         remix.open(e.id); advanceUntilIdle()
         assertTrue(remix.state.value.stemsReady); assertEquals(1, bridge.separations)
@@ -291,12 +289,19 @@ class StudioTests {
         val dj = DjController(djBridge, DjState(library = listOf(e)), {}, FakeDecoder(), FakeLibrary(), DjCache(File(dir, "cache2")), this,
             io = StandardTestDispatcher(testScheduler))
         val remix = RemixController(bridge, djBridge, dj, File(dir, "stems2"), File(dir, "export2"), this, StandardTestDispatcher(testScheduler))
+        bridge.separateOk = false
         remix.open(e.id); advanceUntilIdle()
         remix.setTargetBpm(150f)
         assertTrue(remix.message.value!!.contains("BPM"))
-        bridge.separateOk = false
-        remix.separate(); advanceUntilIdle()
         assertFalse(remix.state.value.stemsReady); assertNotNull(remix.state.value.error)
+        // without stems the vocal / drums / bass controls refuse with a reason (they used to do nothing silently)
+        val before = bridge.remixSets.size
+        remix.toggleMute(Stem.VOCALS.ordinal)
+        assertTrue(remix.message.value!!.contains("Separe"))
+        assertFalse(remix.state.value.stems[0].mute)
+        assertEquals(before, bridge.remixSets.size)
+        remix.toggleMute(Stem.OTHER.ordinal)
+        assertTrue("OTHER (the whole track before separation) still works", remix.state.value.stems[3].mute)
         assertTrue(File(dir, "stems2").walk().none { it.isFile })
     }
 }

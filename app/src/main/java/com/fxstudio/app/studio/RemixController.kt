@@ -87,7 +87,8 @@ class RemixController(
     fun showMessage(text: String) { _message.value = text }
     private fun update(f: (RemixState) -> RemixState) { _state.value = f(_state.value) }
 
-    private fun stemFiles(key: String) = Stem.entries.map { File(File(stemsDir, key), "${it.name.lowercase()}.pcm") }
+    // v2 = two-stage HPSS (1.5.1): stems made by the old separator are not reused
+    private fun stemFiles(key: String) = Stem.entries.map { File(File(File(stemsDir, key), STEMS_VERSION), "${it.name.lowercase()}.pcm") }
 
     /** Opens a library track: decodes it if needed and loads the stems if they were separated before. */
     fun open(trackId: String) {
@@ -107,6 +108,8 @@ class RemixController(
             pushLoad()
             pushAll()
             update { it.copy(preparing = false, stemsReady = ready, progress = if (ready) 1f else 0f) }
+            // the controls of vocal / drums / bass only make sense with stems: separate right away
+            if (!ready) separate()
         }
     }
 
@@ -125,7 +128,7 @@ class RemixController(
     fun separate() {
         val s = _state.value
         val id = s.trackId ?: return
-        if (s.separating || mixHandle == 0L) return
+        if (s.separating || s.stemsReady || mixHandle == 0L) return
         val key = library.cacheKeyOf(id) ?: return
         update { it.copy(separating = true, progress = 0f, error = null) }
         job = scope.launch {
@@ -163,9 +166,16 @@ class RemixController(
         pushStem(i)
     }
 
-    fun setGain(i: Int, db: Float) = stem(i) { it.copy(gainDb = db.coerceIn(-40f, 6f)) }
-    fun toggleMute(i: Int) = stem(i) { it.copy(mute = !it.mute) }
-    fun toggleSolo(i: Int) = stem(i) { it.copy(solo = !it.solo) }
+    /** Vocal / drums / bass exist only after the separation (before it, the whole track plays on "Outros"). */
+    private fun needsStems(i: Int): Boolean {
+        if (i == Stem.OTHER.ordinal || _state.value.stemsReady) return false
+        _message.value = if (_state.value.separating) "Separando os stems (${(_state.value.progress * 100).toInt()}%): os canais funcionam quando terminar"
+            else "Separe os stems primeiro"
+        return true
+    }
+    fun setGain(i: Int, db: Float) { if (!needsStems(i)) stem(i) { it.copy(gainDb = db.coerceIn(-40f, 6f)) } }
+    fun toggleMute(i: Int) { if (!needsStems(i)) stem(i) { it.copy(mute = !it.mute) } }
+    fun toggleSolo(i: Int) { if (!needsStems(i)) stem(i) { it.copy(solo = !it.solo) } }
     fun setFx(i: Int, id: String?) {
         val idx = id?.let(fxIndex)
         if (id != null && idx == null) { _message.value = "Efeito indisponível"; return }
@@ -297,6 +307,8 @@ class RemixController(
         releaseHandles()
         _state.value = RemixState(keyLock = _state.value.keyLock)
     }
+
+    companion object { const val STEMS_VERSION = "v2" }
 
     private fun safeName(t: String) = t.replace(Regex("[^A-Za-z0-9À-ÿ _-]"), "").trim().take(40).ifEmpty { "remix" }.replace(' ', '_')
 }

@@ -95,8 +95,7 @@ class StudioUiTest {
         pumpUntil { g.remix.state.value.let { it.trackId != null && !it.preparing } }
         try { compose.waitUntil(10_000) { g.remix.state.value.let { it.trackId != null && !it.preparing } } }
         catch (t: Throwable) { throw AssertionError("remix state: ${g.remix.state.value} loads=${g.dj.loads.value}", t) }
-        compose.onNodeWithTag("remix_separate").performClick()
-        pumpUntil { g.remix.state.value.stemsReady }
+        pumpUntil { g.remix.state.value.stemsReady }  // separation starts by itself
         compose.waitForIdle()
         assertEquals(1, studio.separations)
         compose.onNodeWithTag("remix_mute_0").performClick()

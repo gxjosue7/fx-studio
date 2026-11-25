@@ -9,7 +9,8 @@
 namespace fx {
 
 namespace {
-constexpr int N = 2048, H = 512, HALF = N / 2 + 1, T = 17, MID = T / 2, FW = 17;
+constexpr float FLATP = 3.0f, SG = 0.5f, KICK = 1.0f, SHARP = 1.5f;
+constexpr int N = 2048, H = 512, HALF = N / 2 + 1, T = 31, MID = T / 2, FW = 17, TS = 5;  // long (0.36 s) and short (58 ms) time medians
 }
 
 bool separateStems(const int16_t* in, int64_t frames, float sr, const StemSink& sink, std::atomic<float>* progress,
@@ -72,27 +73,55 @@ bool separateStems(const int16_t* in, int64_t frames, float sr, const StemSink& 
         const float* ci = ringIm.data() + (size_t)cs * N;
         const int avail = (int)std::min<int64_t>(T, f + 1);
         for (int k = 0; k < HALF; ++k) {
+            // ---- two-stage HPSS (Fitzgerald 2010; Tachibana et al. for singing voice) ----
+            // long time median  = STABLE harmonic (held notes: bass, keys, pads)
             for (int t = 0; t < avail; ++t) tmp[(size_t)t] = ringMag[(size_t)((f - t) % T) * HALF + k];
             std::nth_element(tmp.begin(), tmp.begin() + avail / 2, tmp.begin() + avail);
-            const float hm = tmp[(size_t)(avail / 2)];
+            const float hl = tmp[(size_t)(avail / 2)];
+            // short time median = harmonic over ~60 ms (also follows a voice with vibrato and syllables)
+            int ns = 0;
+            float sh[TS];
+            for (int t = -TS / 2; t <= TS / 2; ++t) { const int64_t fr = c + t; if (fr >= 0 && fr <= f) sh[ns++] = ringMag[(size_t)(fr % T) * HALF + k]; }
+            std::nth_element(sh, sh + ns / 2, sh + ns);
+            const float hs = sh[ns / 2];
+            // percussive: broadband (frequency median) or a burst above the short-term level (kick over a bass note)
             int nb = 0;
             for (int j = k - FW / 2; j <= k + FW / 2; ++j) if (j >= 0 && j < HALF) med[(size_t)nb++] = cm[j];
             std::nth_element(med.begin(), med.begin() + nb / 2, med.begin() + nb);
-            // percussive: frequency median, or the burst above the sustained level (a kick over a bass note)
-            const float pm = std::max(med[(size_t)(nb / 2)], cm[k] - hm);
-            const float h2 = hm * hm, p2 = pm * pm;
-            const float harm = h2 + p2 > 1e-20f ? h2 / (h2 + p2) : 0.5f;
-            // centredness of the bin: 2·Re(L·R*) / (|L|² + |R|²) ∈ [−1, 1]
+            const float pf = med[(size_t)(nb / 2)];
+            // in the bass band the reference is the LONG median (bass notes are held, a kick is a burst)
+            const float ref = hs + (hl - hs) * wBass[(size_t)k];
+            const float pm = std::max(pf, cm[k] - ref);
+            const float fl = std::max(0.0f, hs - hl);  // FLUCTUATING harmonic: comes and goes within 0.36 s (voice, melody)
+            const float wP = pm * pm, wF = fl * fl, wS = hl * hl, sum = wP + wF + wS;
+            // the fluctuating part is split by the local spectral flatness: a voice is peaky (harmonics),
+            // snare / hat noise is flat (frequency median close to the bin's own magnitude)
+            const float flat = cm[k] > 1e-12f ? std::min(1.0f, pf / cm[k]) : 1.0f;
+            const float fn = std::pow(flat, FLATP);
+            const float fl0 = sum > 1e-20f ? wF / sum : 0.0f;
+            const float wbk = wBass[(size_t)k];
+            // in the bass band a short, changing low tone is a kick far more often than a bass line (held notes)
+            const float drum = (sum > 1e-20f ? wP / sum : 0.0f) + fl0 * fn + fl0 * (1.0f - fn) * wbk * KICK;
+            const float fluct = fl0 * (1.0f - fn) * (1.0f - wbk * KICK);
+            const float stable = sum > 1e-20f ? wS / sum : 1.0f;
+            // centredness 2·Re(L·R*) / (|L|² + |R|²): soft weight (vocals carry reverb into the sides)
             const int nk = (N - k) % N;
             const float lr = 0.5f * (cr[k] + cr[nk]), li = 0.5f * (ci[k] - ci[nk]);
             const float rr = 0.5f * (ci[k] + ci[nk]), ri = -0.5f * (cr[k] - cr[nk]);
             const float e = lr * lr + li * li + rr * rr + ri * ri;
             float cen = e > 1e-20f ? 2.0f * (lr * rr + li * ri) / e : 0.0f;
             cen = std::max(0.0f, cen);
-            cen = cen * cen * cen * cen;  // only clearly centred bins
-            mDr[(size_t)k] = 1.0f - harm;
-            mBa[(size_t)k] = harm * wBass[(size_t)k];
-            mVo[(size_t)k] = harm * (1.0f - wBass[(size_t)k]) * wVoice[(size_t)k] * cen;
+            const float cw = 0.3f + 0.7f * cen * cen;
+            const float wb = wBass[(size_t)k], wv = wVoice[(size_t)k];
+            float md = drum, mb = (stable + fluct) * wb, mv = (fluct * cw + stable * std::pow(cen, 4.0f) * SG) * (1.0f - wb) * wv;
+            mv = std::min(mv, std::max(0.0f, 1.0f - md - mb));
+            // sharpen: each stem's share raised to SHARP and renormalised with "other" (stronger separation)
+            const float mo = std::max(0.0f, 1.0f - md - mb - mv);
+            const float a = std::pow(md, SHARP), bq = std::pow(mb, SHARP), v = std::pow(mv, SHARP), o = std::pow(mo, SHARP);
+            const float z = a + bq + v + o;
+            mDr[(size_t)k] = z > 1e-20f ? a / z : 0.0f;
+            mBa[(size_t)k] = z > 1e-20f ? bq / z : 0.0f;
+            mVo[(size_t)k] = z > 1e-20f ? v / z : 0.0f;
             (void)mh;
         }
         // ---- synthesis: masked packed spectrum → L + iR of each stem, overlap-add ----
