@@ -114,6 +114,8 @@ object NativeEngine {
     external fun nativeDjState(deck: Int, out: DoubleArray)
     external fun nativeDjAnalyze(handle: Long, out: DoubleArray): Boolean
     external fun nativeDjSetSamplerGain(db: Float)
+    /** Output device (0 = default) and channel count (2/4) for the stream; reopens a running stream. */
+    external fun nativeSetOutputRoute(deviceId: Int, channels: Int)
     external fun nativeDjSelfTest(tmpDir: String, out: DoubleArray): String
     external fun nativeRecStart(path: String): Int
     external fun nativeRecPause(on: Boolean)

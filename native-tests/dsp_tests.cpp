@@ -946,6 +946,8 @@ static void testPads() {
 #include "dj_tests.inc"
 #include "dj_analysis_tests.inc"
 #include "dj_sampler_rec_tests.inc"
+#include "cue_tests.inc"
+#include "key_tests.inc"
 
 int main(int argc, char** argv) {
     const char* dump = argc > 1 ? argv[1] : nullptr;
@@ -1007,7 +1009,11 @@ int main(int argc, char** argv) {
                        {"dj analysis: variable tempo, noise, silence", djatest::testVariableTempoAndNoBeat},
                        {"dj analysis: noise bed, intro, speed", djatest::testRobustness},
                        {"dj: FX slots and tempo", djtest::testFxSlotsAndTempo},
-                       {"dj: concurrency and cpu", djtest::testConcurrencyAndCpu}};
+                       {"dj: concurrency and cpu", djtest::testConcurrencyAndCpu},
+                       {"cue: headphone bus (PFL)", cuetest::testCueBus},
+                       {"cue: output layouts", cuetest::testOutputLayouts},
+                       {"key: 24 known keys", keytest::testKnownKeys},
+                       {"key: no key, Camelot, cancel, long track", keytest::testNoKeyAndCamelot}};
     std::printf("[drums: catalog json]\n");
     drumtest::testCatalogJson(drumDump);
     for (const auto& t : tests) {

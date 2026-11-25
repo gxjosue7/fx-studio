@@ -6,6 +6,7 @@
 
 #include "../dsp/Analysis.h"
 #include "../dsp/DjAnalysis.h"
+#include "../dsp/DjKey.h"
 #include "../dsp/DjSelfTest.h"
 #include "FxEngine.h"
 
@@ -324,8 +325,11 @@ FX_JNI(jboolean, nativeDjAnalyze)(JNIEnv* env, jobject, jlong handle, jdoubleArr
     if (!t) return JNI_FALSE;
     fx::DjAnalysis a;
     const bool ok = fx::analyzeBeats(t->pcm(), t->available(), t->sampleRate(), a);
-    double tmp[8] = {a.bpm, a.firstBeat, a.confidence, a.variable ? 1.0 : 0.0, a.bpmMin, a.bpmMax, (double)a.beatsPerBar, (double)fx::kDjAnalysisVersion};
-    env->SetDoubleArrayRegion(out, 0, std::min<jsize>(env->GetArrayLength(out), 8), tmp);
+    fx::DjKeyResult k;
+    fx::analyzeKey(t->pcm(), t->available(), t->sampleRate(), k);
+    double tmp[10] = {a.bpm, a.firstBeat, a.confidence, a.variable ? 1.0 : 0.0, a.bpmMin, a.bpmMax, (double)a.beatsPerBar,
+                      (double)fx::kDjAnalysisVersion, (double)k.key, k.confidence};
+    env->SetDoubleArrayRegion(out, 0, std::min<jsize>(env->GetArrayLength(out), 10), tmp);
     return ok ? JNI_TRUE : JNI_FALSE;
 }
 
@@ -371,6 +375,7 @@ FX_JNI(jstring, nativeDjSelfTest)(JNIEnv* env, jobject, jstring tmpDir, jdoubleA
 }
 
 FX_JNI(void, nativeDjSetSamplerGain)(JNIEnv*, jobject, jfloat db) { FxEngine::instance().setSamplerGainDb(db); }
+FX_JNI(void, nativeSetOutputRoute)(JNIEnv*, jobject, jint deviceId, jint channels) { FxEngine::instance().setOutputRoute(deviceId, channels); }
 
 // ---- mix recorder (final DJ output) ----
 FX_JNI(jint, nativeRecStart)(JNIEnv* env, jobject, jstring path) {

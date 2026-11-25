@@ -9,6 +9,11 @@ import android.media.AudioManager
 import android.media.audiofx.AudioEffect
 import androidx.core.content.ContextCompat
 import com.fxstudio.app.audio.AndroidDjLibrary
+import com.fxstudio.app.audio.AndroidDjOutputs
+import com.fxstudio.app.midi.AndroidMidi
+import com.fxstudio.app.midi.MidiController
+import com.fxstudio.app.midi.MidiPorts
+import com.fxstudio.app.midi.MidiStore
 import com.fxstudio.app.audio.AudioRuntime
 import com.fxstudio.app.audio.DjAudioFocus
 import com.fxstudio.app.audio.MediaCodecTrackDecoder
@@ -31,6 +36,7 @@ import com.fxstudio.app.state.DjFxCatalog
 import com.fxstudio.app.state.DjRecorder
 import com.fxstudio.app.audio.RecordingExport
 import com.fxstudio.app.state.DjLibrarySource
+import com.fxstudio.app.state.DjOutputs
 import com.fxstudio.app.state.DjStore
 import com.fxstudio.app.state.DrumBridge
 import com.fxstudio.app.state.DrumController
@@ -156,6 +162,8 @@ class AppGraph(
     djBridgeOverride: DjBridge? = null,
     djDecoderOverride: TrackDecoder? = null,
     djLibraryOverride: DjLibrarySource? = null,
+    djOutputsOverride: DjOutputs? = null,
+    midiPortsOverride: MidiPorts? = null,
 ) {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     val nativeOk = NativeEngine.load()
@@ -194,7 +202,19 @@ class AppGraph(
         startEngine = { requestDjEngine() },
         fxCatalog = DjFxCatalog(catalog, drumCatalog).takeIf { !it.isEmpty },
         setDrumGlobal = { id, v -> drumCatalog.global(id).let { i -> if (i >= 0) drumBridge.setGlobal(i, v) } },
+        outputs = djOutputsOverride ?: AndroidDjOutputs(app) { scope.launch { dj.onOutputDevicesChanged() } },
+        onBluetooth = { routes.route.value.bluetooth },
+        outputLatencyS = { status.value.outputLatencyMs.toDouble().coerceAtLeast(0.0) / 1000.0 },
     )
+    /** MIDI controllers (USB / Bluetooth LE) mapped to the DJ Mode. */
+    private val midiStore = MidiStore(File(app.filesDir, "midi.json"))
+    private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private var midiRef: MidiController? = null
+    val midi: MidiController = MidiController(dj, midiStore.load(), midiStore::save,
+        ports = midiPortsOverride ?: AndroidMidi(app) { dev, b, o, n -> midiRef?.onBytes(dev, b, o, n) },
+        post = { block -> mainHandler.post(block) },
+        samplerPad = { pad, on -> if (on) drumBridge.trigger(pad, 1f) else drumBridge.release(pad) },
+    ).also { midiRef = it }
     /** DJ mix recordings (WAV of the final DJ output). */
     val djRecorder = DjRecorder(djBridge, RecordingExport.dir(app))
     /** The DJ screen is shown (landscape, full screen). */

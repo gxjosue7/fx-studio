@@ -32,6 +32,9 @@ data class DjTrackEntry(
     /** The user moved the grid (first beat): a new analysis keeps it. */
     val gridEdited: Boolean = false,
     val analysisVersion: Int = 0,
+    /** Musical key: 0..11 = C..B major, 12..23 = C..B minor, -1 = unknown (see [DjKeys]). */
+    val key: Int = -1,
+    val keyConfidence: Float = 0f,
     /**
      * Where the user filed the track: id of a [DjCollection], a folder (tree URI) of the library,
      * "" for "no folder" or null for "wherever it came from" (its [folder], if any).
@@ -66,6 +69,8 @@ data class DjDeckSettings(
     val sync: Boolean = false,
     /** Tempo changes keep the pitch (WSOLA key lock; direct while scratching). */
     val keyLock: Boolean = false,
+    /** Sent to the headphone cue (pre-fader listen). */
+    val pfl: Boolean = false,
 ) {
     fun assign(deck: Int): Int = if (xfAssign in 0..2) xfAssign else if (deck == 0) 0 else 2
 }
@@ -94,6 +99,7 @@ data class DjState(
     /** FX slots: deck A 0-1, deck B 0-1, master 0-1 (see [DjFx.index]). Never restored "on". */
     val fx: List<DjFxSlot> = List(6) { DjFxSlot() },
     val sampler: DjSamplerSettings = DjSamplerSettings(),
+    val cue: DjCueSettings = DjCueSettings(),
 )
 
 @Serializable
@@ -211,7 +217,9 @@ object DjCmd {
 object DjParam {
     const val PITCH = 0; const val TRIM = 1; const val EQ_LOW = 2; const val EQ_MID = 3; const val EQ_HIGH = 4; const val FILTER = 5
     const val FADER = 6; const val XF_ASSIGN = 7; const val BPM = 8; const val FIRST_BEAT = 9; const val SYNC = 10; const val KEY_LOCK = 11
+    const val PFL = 12
     const val G_CROSSFADER = 0; const val G_CURVE = 1; const val G_MASTER = 2; const val G_QUANTIZE = 3; const val G_SYNC_MASTER = 4
+    const val G_CUE_MIX = 5; const val G_CUE_LEVEL = 6; const val G_CUE_MODE = 7
 }
 
 /** Native side of the DJ Mode (fake in JVM tests). Track handles are opaque native pointers. */
@@ -229,7 +237,7 @@ interface DjBridge {
     fun pauseAll() {}
     fun collect() {}
     fun state(deck: Int, out: DoubleArray) {}
-    /** Beat analysis of a decoded track: [bpm, firstBeat, confidence, variable, bpmMin, bpmMax, beatsPerBar, version]. */
+    /** Analysis of a decoded track: [bpm, firstBeat, confidence, variable, bpmMin, bpmMax, beatsPerBar, version, key, keyConfidence]. */
     fun analyze(handle: Long, out: DoubleArray): Boolean = false
     fun setFx(target: Int, slot: Int, effect: Int): Boolean = true
     fun setFxEnabled(target: Int, slot: Int, on: Boolean) {}
@@ -396,5 +404,36 @@ class TapTempo(private val clock: () -> Long = System::currentTimeMillis) {
         if (avg <= 0) return null
         val bpm = 60000.0 / avg
         return if (bpm in 50.0..220.0) (Math.round(bpm * 10) / 10.0).toFloat() else null
+    }
+}
+
+
+/** Musical keys in standard and Camelot notation (pure). */
+object DjKeys {
+    private val names = listOf("C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B")
+    fun name(key: Int): String = if (key !in 0..23) "—" else names[key % 12] + if (key >= 12) "m" else ""
+    /** Camelot code (C major = 8B, A minor = 8A). */
+    fun camelot(key: Int): String {
+        if (key !in 0..23) return "—"
+        val pc = key % 12
+        val major = if (key < 12) pc else (pc + 3) % 12
+        val n = ((7 * major) % 12 + 7) % 12 + 1
+        return "$n" + if (key >= 12) "A" else "B"
+    }
+    /** Key heard after a speed change without key lock (semitones = 12·log2(1 + pitch), rounded). */
+    fun shifted(key: Int, pitch: Float, keyLock: Boolean): Int {
+        if (key !in 0..23 || keyLock) return key
+        val semis = kotlin.math.round(12.0 * kotlin.math.ln(1.0 + pitch) / kotlin.math.ln(2.0)).toInt()
+        val pc = ((key % 12 + semis) % 12 + 12) % 12
+        return pc + if (key >= 12) 12 else 0
+    }
+    /** Harmonic mixing on the Camelot wheel: same code, ±1 number, or the relative major/minor. */
+    fun compatible(a: Int, b: Int): Boolean {
+        if (a !in 0..23 || b !in 0..23) return false
+        val ca = camelot(a); val cb = camelot(b)
+        val na = ca.dropLast(1).toInt(); val nb = cb.dropLast(1).toInt()
+        val sameMode = ca.last() == cb.last()
+        val d = ((na - nb) % 12 + 12) % 12
+        return (sameMode && (d == 0 || d == 1 || d == 11)) || (!sameMode && d == 0)
     }
 }

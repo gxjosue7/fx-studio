@@ -14,6 +14,7 @@
 #include "../dsp/DrumEngine.h"
 #include "../dsp/FxChain.h"
 #include "../dsp/MixRecorder.h"
+#include "../dsp/OutputLayout.h"
 #include "../dsp/PadBank.h"
 #include "../dsp/SpscRing.h"
 #include "../dsp/TestSignal.h"
@@ -28,7 +29,7 @@ enum StatusIndex : int {
     kStInPeak, kStOutPeak, kStLimiterGain, kStClipEvents, kStUnderruns, kStSkips, kStNanResets,
     kStActiveCount, kStRingFillMs, kStAudioApi, kStExclusive, kStRestarts, kStInternalDelayMs,
     kStFramesPushedK, kStXRuns, kStSource, kStMicRunning, kStDeviceId, kStRestarting, kStFailed, kStPadsActive,
-    kStSharedMode, kStCount
+    kStSharedMode, kStOutChannels, kStOutLayout, kStCueRequested, kStCount
 };
 
 class FxEngine : public oboe::AudioStreamDataCallback, public oboe::AudioStreamErrorCallback {
@@ -44,6 +45,10 @@ public:
     // DJ Mode: level of the sampler (drum pads / drum machine) in the DJ mix, dB.
     void setSamplerGainDb(float db) { samplerGain_.store(std::pow(10.0f, std::max(-60.0f, std::min(6.0f, db)) / 20.0f)); }
     int start(Source source, int sampleRate);
+    // Output device and channel count for the next stream (0 = default device; 2 or 4 channels).
+    // A running stream is reopened on a background thread; if the device refuses the channel count
+    // the engine falls back to the default stereo output (status kStOutChannels / kStOutLayout).
+    void setOutputRoute(int deviceId, int channels);
     void stop();
     bool running() const { return running_.load(); }
     void setTestMode(int mode) { test_.setMode(mode); }
@@ -87,7 +92,8 @@ private:
     float sr_ = 48000.0f;
     bool chainPrepared_ = false;
 
-    std::vector<float> l_, r_, pushScratch_, smpL_, smpR_;
+    std::vector<float> l_, r_, pushScratch_, smpL_, smpR_, cueL_, cueR_;
+    std::atomic<int> routeDevice_{0}, routeChannels_{2}, outChannels_{2}, outLayout_{0};
     MixRecorder rec_;
     std::atomic<float> samplerGain_{1.0f};
     float samplerGainCur_ = 1.0f;

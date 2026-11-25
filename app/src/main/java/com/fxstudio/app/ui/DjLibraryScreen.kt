@@ -70,6 +70,7 @@ import androidx.compose.ui.unit.sp
 import com.fxstudio.app.state.DeckLoad
 import com.fxstudio.app.state.DjController
 import com.fxstudio.app.state.DjLibrary
+import com.fxstudio.app.state.DjKeys
 import com.fxstudio.app.state.DjSort
 import com.fxstudio.app.state.DjTrackEntry
 import com.fxstudio.app.ui.theme.Fx
@@ -104,6 +105,7 @@ private sealed interface NameDialog {
 fun DjLibraryPanel(dj: DjController, actions: UiActions, loads: List<DeckLoad>, onClose: (() -> Unit)?, onLoad: (Int, String) -> Unit) {
     val state by dj.state.collectAsState()
     val import by dj.import.collectAsState()
+    val preState by dj.preAnalysis.collectAsState()
     val message by dj.message.collectAsState()
     var query by rememberSaveable { mutableStateOf("") }
     var sort by rememberSaveable { mutableStateOf(DjSort.RECENT) }
@@ -196,6 +198,20 @@ fun DjLibraryPanel(dj: DjController, actions: UiActions, loads: List<DeckLoad>, 
                     Chip("+ NOVA PASTA", false, Fx.Cyan, Modifier.testTag("dj_new_folder")) { dialog = NameDialog.NewFolder(emptyList()) }
                     Chip("+ ARQUIVOS", false, Fx.Cyan, Modifier.testTag("dj_add_files")) { addFiles() }
                     Chip("+ IMPORTAR PASTA", false, Fx.Cyan, Modifier.testTag("dj_add_folder")) { addFolder() }
+                    val pre = preState
+                    Chip(if (pre.running) "■ PARAR ANÁLISE" else "ANALISAR TUDO (BPM · TOM)", pre.running, Fx.Amber, Modifier.testTag("dj_pre_analysis")) {
+                        if (pre.running) dj.stopPreAnalysis() else dj.startPreAnalysis()
+                    }
+                }
+                if (preState.running || preState.total > 0 && preState.done < preState.total) {
+                    val pre = preState
+                    Spacer(Modifier.height(4.dp))
+                    Text(when {
+                        !pre.running -> "Análise parada: ${pre.done}/${pre.total}"
+                        pre.waiting -> "Análise em pausa enquanto um deck toca (${pre.done}/${pre.total})"
+                        else -> "Analisando ${pre.done + 1}/${pre.total}: ${pre.current ?: ""}"
+                    }, color = Fx.TextDim, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.testTag("dj_pre_status"))
+                    if (pre.total > 0) LinearProgressIndicator(progress = { pre.done / pre.total.toFloat() }, modifier = Modifier.fillMaxWidth().height(3.dp), color = Fx.Amber)
                 }
                 import?.let { im ->
                     Spacer(Modifier.height(4.dp))
@@ -438,6 +454,7 @@ private fun TrackRow(
                     if (e.artist.isNotBlank()) add(e.artist)
                     if (e.durationMs > 0) add(DjLibrary.time(e.durationMs / 1000.0))
                     if (e.bpm > 0f) add("%.1f BPM".format(e.bpm))
+                    if (e.key >= 0) add("${DjKeys.camelot(e.key)} ${DjKeys.name(e.key)}")
                     if (e.playCount > 0) add("tocada ${e.playCount}×")
                 }.joinToString(" · ")
                 Text(meta, color = Fx.TextDim, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)

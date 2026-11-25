@@ -305,6 +305,13 @@ private fun DeckTitle(dj: DjController, d: Int, load: DeckLoad, modifier: Modifi
                 }
                 Text(sub, color = if (load.error != null) Fx.Red else Fx.TextDim, fontSize = 9.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
+            val key = dj.deckKey(d)
+            if (key >= 0) {
+                val other = dj.deckKey(1 - d)
+                val match = com.fxstudio.app.state.DjKeys.compatible(key, other)
+                Text(com.fxstudio.app.state.DjKeys.camelot(key), color = if (match) DjColors.play else Fx.TextDim, fontFamily = Fx.Mono, fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 3.dp).testTag("dj_key_$d"))
+            }
             val (bt, tag) = bpmText(dj, d, load)
             Row(Modifier.clip(RoundedCornerShape(4.dp)).clickable(onClick = onBpm).padding(horizontal = 4.dp).testTag("dj_bpm_$d"),
                 verticalAlignment = Alignment.CenterVertically) {
@@ -812,6 +819,7 @@ private fun ChannelStrip(dj: DjController, d: Int, k: DjDeckSettings, live: Stat
             DjKnob("MID", (k.eqMid + 1f) / 2f, bipolar = true, color = Fx.Text, onChange = { dj.setEq(d, 1, it * 2f - 1f) }, onReset = { dj.setEq(d, 1, 0f) })
             DjKnob("LOW", (k.eqLow + 1f) / 2f, bipolar = true, color = Fx.Text, onChange = { dj.setEq(d, 0, it * 2f - 1f) }, onReset = { dj.setEq(d, 0, 0f) })
             DjKnob("FILTER", (k.filter + 1f) / 2f, bipolar = true, color = DjColors.deck[d], onChange = { dj.setFilter(d, it * 2f - 1f) }, onReset = { dj.setFilter(d, 0f) })
+            ToggleKey("🎧 CUE", k.pfl, DjColors.deck[d], Modifier.fillMaxWidth().testTag("dj_pfl_$d"), small = true) { dj.togglePfl(d) }
         }
         Meter({ live.value[d].peak }, Modifier.width(5.dp).fillMaxHeight().padding(vertical = 4.dp))
         Spacer(Modifier.width(2.dp))

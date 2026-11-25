@@ -98,6 +98,8 @@ FxEngine::FxEngine() {
     pushScratch_.assign(kMaxChunk * 2, 0.0f);
     smpL_.assign(kMaxChunk, 0.0f);
     smpR_.assign(kMaxChunk, 0.0f);
+    cueL_.assign(kMaxChunk, 0.0f);
+    cueR_.assign(kMaxChunk, 0.0f);
 }
 
 int FxEngine::openOutput(int sampleRate, bool shared) {
@@ -108,7 +110,7 @@ int FxEngine::openOutput(int sampleRate, bool shared) {
         ->setPerformanceMode(oboe::PerformanceMode::LowLatency)
         ->setSharingMode(shared ? oboe::SharingMode::Shared : oboe::SharingMode::Exclusive)
         ->setFormat(oboe::AudioFormat::Float)
-        ->setChannelCount(oboe::ChannelCount::Stereo)
+        ->setChannelCount(routeChannels_.load() >= 4 ? 4 : 2)
         ->setSampleRate(sampleRate)
         ->setSampleRateConversionQuality(oboe::SampleRateConversionQuality::Medium)
         ->setUsage(oboe::Usage::Media)
@@ -117,12 +119,23 @@ int FxEngine::openOutput(int sampleRate, bool shared) {
         ->setAllowedCapturePolicy(oboe::AllowedCapturePolicy::None)
         ->setDataCallback(this)
         ->setErrorCallback(this);
+    if (routeDevice_.load() > 0) b.setDeviceId(routeDevice_.load());
     oboe::Result r = b.openStream(out_);
+    if (r != oboe::Result::OK && (routeDevice_.load() > 0 || routeChannels_.load() > 2)) {
+        // the chosen device / channel count is not available: fall back to the default stereo output
+        LOGW("openStream(output, device %d, %d ch) failed: %s; using the default stereo output", routeDevice_.load(),
+             routeChannels_.load(), oboe::convertToText(r));
+        out_.reset();
+        b.setDeviceId(oboe::kUnspecified);
+        b.setChannelCount(2);
+        r = b.openStream(out_);
+    }
     if (r != oboe::Result::OK) {
         LOGW("openStream(output) failed: %s", oboe::convertToText(r));
         out_.reset();
         return (int)r;
     }
+    outChannels_.store(out_->getChannelCount());
     const int burst = out_->getFramesPerBurst();
     if (burst > 0) out_->setBufferSizeInFrames(burst * 2);
     LOGI("output: %d Hz, burst %d, buffer %d, api %s, sharing %s", out_->getSampleRate(), burst,
@@ -208,6 +221,17 @@ int FxEngine::start(Source source, int sampleRate) {
     if (r != oboe::Result::OK) { closeStreams(); return (int)r; }
     running_.store(true);
     return 0;
+}
+
+void FxEngine::setOutputRoute(int deviceId, int channels) {
+    const int ch = channels >= 4 ? 4 : 2;
+    const int dev = deviceId > 0 ? deviceId : 0;
+    if (routeDevice_.exchange(dev) == dev && routeChannels_.exchange(ch) == ch) return;
+    routeChannels_.store(ch);
+    if (running_.load()) {
+        restartGeneration_.fetch_add(1);  // a newer route wins over a pending reopen
+        restartAsync();
+    }
 }
 
 void FxEngine::stop() {
@@ -304,7 +328,13 @@ oboe::DataCallbackResult FxEngine::onAudioReady(oboe::AudioStream* stream, void*
         } else if (src == Source::Dj) {
             std::fill(l, l + n, 0.0f);
             std::fill(r, r + n, 0.0f);
-            dj_.renderAdd(l, r, n);  // two decks + DJ mixer, then the shared master stage
+            const bool wantCue = dj_.global(DjEngine::kCueMode) > 0.5f;
+            if (wantCue) {
+                std::fill(cueL_.begin(), cueL_.begin() + n, 0.0f);
+                std::fill(cueR_.begin(), cueR_.begin() + n, 0.0f);
+            }
+            // two decks + DJ mixer, then the shared master stage; the headphone cue bus when routed
+            dj_.renderAdd(l, r, n, wantCue ? cueL_.data() : nullptr, wantCue ? cueR_.data() : nullptr);
             // Sampler: the same DrumEngine (kits, samples, drum machine) on the decks' beat clock.
             double cb = 0.0, cbpf = 0.0;
             const bool cv = dj_.beatClock(cb, cbpf);
@@ -365,15 +395,10 @@ oboe::DataCallbackResult FxEngine::onAudioReady(oboe::AudioStream* stream, void*
             if (clickPos_ >= len) clickPos_ = -1;
         }
         float* o = out + (size_t)off * (size_t)ch;
-        if (ch >= 2) {
-            for (int i = 0; i < n; ++i) {
-                o[i * ch] = l[i];
-                o[i * ch + 1] = r[i];
-                for (int c = 2; c < ch; ++c) o[i * ch + c] = 0.0f;
-            }
-        } else {
-            for (int i = 0; i < n; ++i) o[i] = 0.5f * (l[i] + r[i]);
-        }
+        const int cueMode = src == Source::Dj ? (int)(dj_.global(DjEngine::kCueMode) + 0.5f) : kOutStereo;
+        const bool cue = cueMode != kOutStereo;
+        outLayout_.store(writeLayout(o, ch, n, l, r, cue ? cueL_.data() : nullptr, cue ? cueR_.data() : nullptr, cueMode),
+                         std::memory_order_relaxed);
         off += n;
     }
     const int64_t t1 = nowNs();
@@ -423,6 +448,9 @@ void FxEngine::status(float* s, int n) {
     tmp[kStPadsActive] = (float)pads_.activeCount();
     tmp[kStDeviceId] = (locked && out_) ? (float)out_->getDeviceId() : -1.0f;
     tmp[kStSharedMode] = (locked && out_ && out_->getSharingMode() == oboe::SharingMode::Shared) ? 1.0f : 0.0f;
+    tmp[kStOutChannels] = (float)outChannels_.load();
+    tmp[kStOutLayout] = (float)outLayout_.load();
+    tmp[kStCueRequested] = dj_.global(DjEngine::kCueMode);
     // Internal delay of the processed copy: time between capture of a frame and the moment it is
     // handed to the output stream, plus the output buffer. (Bluetooth adds the same latency to
     // the original and to the copy, so it does not change the offset between them.)

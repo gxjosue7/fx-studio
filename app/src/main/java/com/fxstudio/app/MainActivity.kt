@@ -71,6 +71,21 @@ class MainActivity : ComponentActivity() {
         refreshNotificationState()
     }
 
+    private var afterBt: ((Boolean) -> Unit)? = null
+    private val btLauncher = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
+        afterBt?.invoke(result.values.all { it })
+        afterBt = null
+    }
+    private fun btPermissions(): Array<String> = if (Build.VERSION.SDK_INT >= 31)
+        arrayOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT)
+        else arrayOf(Manifest.permission.ACCESS_FINE_LOCATION)
+    private fun withBluetoothScan(block: (Boolean) -> Unit) {
+        val missing = btPermissions().filter { ContextCompat.checkSelfPermission(this, it) != android.content.pm.PackageManager.PERMISSION_GRANTED }
+        if (missing.isEmpty()) { block(true); return }
+        afterBt = block
+        btLauncher.launch(missing.toTypedArray())
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
@@ -79,6 +94,7 @@ class MainActivity : ComponentActivity() {
             startSource = ::startSource,
             stopEngine = { FxAudioService.stop(this) },
             withMic = { block -> withMicPermission(block) },
+            withBluetoothScan = { block -> withBluetoothScan(block) },
             openNotificationSettings = ::openNotificationSettings,
             share = ::shareText,
             openSpotify = ::openSpotify,

@@ -64,6 +64,8 @@ class UiActions(
     val shareFile: (String) -> Unit = {},
     /** Copies a recording to the phone's Music folder; the callback gets a message to show. */
     val saveToMusic: (String, (String) -> Unit) -> Unit = { _, _ -> },
+    /** Asks for the Bluetooth scan permissions (BLE MIDI); the callback gets whether they were granted. */
+    val withBluetoothScan: ((Boolean) -> Unit) -> Unit = { it(false) },
 )
 
 /** Haptic helper honouring the user setting. */

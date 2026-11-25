@@ -32,9 +32,15 @@ data class EngineStatus(
     val failed: Boolean = false,
     val padsActive: Int = 0,
     val sharedMode: Boolean = false,
+    /** Channels of the open output stream (2, or 4 on a multichannel USB interface). */
+    val outChannels: Int = 2,
+    /** Layout actually written: 0 stereo master, 1 split (L master / R cue), 2 multi (1/2 master, 3/4 cue). */
+    val outLayout: Int = 0,
+    /** Layout the DJ Mode asked for (may differ from [outLayout] when the device cannot do it). */
+    val cueRequested: Int = 0,
 ) {
     companion object {
-        const val SIZE = 28
+        const val SIZE = 31
         fun from(a: FloatArray) = EngineStatus(
             running = a[0] > 0.5f,
             sampleRate = a[1].toInt(),
@@ -64,6 +70,9 @@ data class EngineStatus(
             failed = a[25] > 0.5f,
             padsActive = a[26].toInt(),
             sharedMode = a[27] > 0.5f,
+            outChannels = a[28].toInt(),
+            outLayout = a[29].toInt(),
+            cueRequested = a[30].toInt(),
         )
     }
 }

@@ -60,10 +60,16 @@ public:
         kFirstBeat,     // seconds of the first beat (beat grid)
         kSync,          // 1 = follow the sync master (tempo + phase)
         kKeyLock,       // 1 = tempo changes keep the pitch (WSOLA); bypassed while scratching / reversing
+        kPfl,           // 1 = deck sent to the headphone cue bus (pre-fader listen: post EQ/filter/FX, pre fader)
         kDeckParamCount
     };
-    // xfader -1..1, curve 0 smooth/1 linear/2 sharp, master dB, quantize 0/1, sync master deck 0/1
-    enum Global : int { kCrossfader = 0, kXfCurve, kMasterVolume, kQuantize, kSyncMaster, kGlobalCount };
+    // xfader -1..1, curve 0 smooth/1 linear/2 sharp, master dB, quantize 0/1, sync master deck 0/1,
+    // cue mix 0 (cue only) .. 1 (master only), cue level dB, cue routing (see CueMode; applied by the output stage)
+    enum Global : int { kCrossfader = 0, kXfCurve, kMasterVolume, kQuantize, kSyncMaster, kCueMix, kCueLevel, kCueMode, kGlobalCount };
+    // Where the headphone cue goes. The engine always renders the cue bus when asked; the output stage
+    // (FxEngine) decides the channel layout: kCueOff = stereo master only, kCueSplit = L master mono /
+    // R cue mono (one stereo output, e.g. a Y cable), kCueMulti = 4-channel device: 1/2 master, 3/4 cue.
+    enum CueMode : int { kCueOff = 0, kCueSplit = 1, kCueMulti = 2 };
     enum Command : int {
         kPlay = 0, kPause, kPlayPause, kCueDown, kCueUp, kSeek, kHotCueSet, kHotCueJump, kHotCueDelete,
         kLoopIn, kLoopOut, kLoopExit, kReloop, kAutoLoop, kBeatJump, kJogTouch, kJogMove, kSetCue,
@@ -119,7 +125,8 @@ public:
     void setClockForTest(int64_t (*clock)()) { clock_ = clock ? clock : &steadyNowNs; }
 
     // ---- audio thread ----
-    void renderAdd(float* l, float* r, int n);
+    // cueL/cueR (optional): the headphone mix is ADDED there: level · ((1 − mix) · Σ PFL decks + mix · master).
+    void renderAdd(float* l, float* r, int n, float* cueL = nullptr, float* cueR = nullptr);
     // Beat clock at the start of the last renderAdd call (master deck playing with a grid).
     bool beatClock(double& beat, double& beatsPerFrame) const {
         beat = clockBeat_;
@@ -137,7 +144,7 @@ private:
     static int64_t steadyNowNs();
     static void releaseTrack(void* p) { static_cast<DjTrack*>(p)->release(); }
     FxSlot* fxSlot(int target, int slot);
-    void processBlock(float* l, float* r, int n);
+    void processBlock(float* l, float* r, int n, float* cueL, float* cueR);
     void handle(Deck& d, const Event& e);
     void jumpTo(Deck& d, double frame);
     void renderDeck(Deck& d, float* l, float* r, int n);
@@ -162,7 +169,9 @@ private:
     std::atomic<uint32_t> configEpoch_{1}, stale_{0};
     uint32_t seenConfig_ = 0;
     std::atomic<float> masterPeak_{0.0f};
-    Smoother xfSm_, masterSm_;
+    Smoother xfSm_, masterSm_, cueMixSm_, cueLevelSm_;
+    Smoother pflSm_[kDecks];
+    float preL_[kDecks][kMaxBlock] = {}, preR_[kDecks][kMaxBlock] = {};
     float bufL_[kDecks][kMaxBlock] = {}, bufR_[kDecks][kMaxBlock] = {};
     float dryL_[kMaxBlock] = {}, dryR_[kMaxBlock] = {};
     int64_t (*clock_)() = &steadyNowNs;

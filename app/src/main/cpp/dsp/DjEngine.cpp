@@ -22,9 +22,13 @@ const Range kDeckRanges[DjEngine::kDeckParamCount] = {
     {0.0f, 36000.0f, 0.0f},// first beat (s)
     {0.0f, 1.0f, 0.0f},    // sync
     {0.0f, 1.0f, 0.0f},    // key lock
+    {0.0f, 1.0f, 0.0f},    // pfl (headphone cue)
 };
 const Range kGlobalRanges[DjEngine::kGlobalCount] = {
-    {-1.0f, 1.0f, 0.0f}, {0.0f, 2.0f, 0.0f}, {-40.0f, 6.0f, 0.0f}, {0.0f, 1.0f, 0.0f}, {0.0f, 1.0f, 0.0f}};
+    {-1.0f, 1.0f, 0.0f}, {0.0f, 2.0f, 0.0f}, {-40.0f, 6.0f, 0.0f}, {0.0f, 1.0f, 0.0f}, {0.0f, 1.0f, 0.0f},
+    {0.0f, 1.0f, 0.0f},    // cue mix: cue only
+    {-40.0f, 6.0f, 0.0f},  // cue level dB
+    {0.0f, 2.0f, 0.0f}};   // cue mode
 
 inline double fracPart(double x) { return x - std::floor(x); }
 
@@ -212,6 +216,14 @@ void DjEngine::prepare(float sampleRate) {
     xfSm_.snap(globals_[kCrossfader].load());
     masterSm_.setup(sr_, 20.0f);
     masterSm_.snap(dbToGain(globals_[kMasterVolume].load()));
+    cueMixSm_.setup(sr_, 20.0f);
+    cueMixSm_.snap(globals_[kCueMix].load());
+    cueLevelSm_.setup(sr_, 20.0f);
+    cueLevelSm_.snap(dbToGain(globals_[kCueLevel].load()));
+    for (int k = 0; k < kDecks; ++k) {
+        pflSm_[k].setup(sr_, 8.0f);
+        pflSm_[k].snap(decks_[k]->get(kPfl) > 0.5f ? 1.0f : 0.0f);
+    }
     seenConfig_ = 0;
     prepared_ = true;
 }
@@ -644,18 +656,18 @@ void DjEngine::renderDeck(Deck& d, float* l, float* r, int n) {
     if (std::fabs(d.nudge) < 1e-5) d.nudge = 0.0;
 }
 
-void DjEngine::renderAdd(float* l, float* r, int n) {
+void DjEngine::renderAdd(float* l, float* r, int n, float* cueL, float* cueR) {
     if (!prepared_) return;
     updateClock();
     int off = 0;
     while (off < n) {
         const int c = std::min(kMaxBlock, n - off);
-        processBlock(l + off, r + off, c);
+        processBlock(l + off, r + off, c, cueL && cueR ? cueL + off : nullptr, cueL && cueR ? cueR + off : nullptr);
         off += c;
     }
 }
 
-void DjEngine::processBlock(float* outL, float* outR, int n) {
+void DjEngine::processBlock(float* outL, float* outR, int n, float* cueL, float* cueR) {
     // ---- install loads and effect swaps ----
     for (auto& dp : decks_) {
         Deck& d = *dp;
@@ -733,6 +745,10 @@ void DjEngine::processBlock(float* outL, float* outR, int n) {
         }
         const float tempo = (float)((d.get(kBpm) > 1.0f ? d.get(kBpm) : 120.0f) * (1.0 + d.effPitch) * (1.0 + d.syncCorr));
         for (auto& f : d.fx) f->process(l, r, n, false, tempo, dryL_, dryR_, tail);
+        if (cueL) {  // pre-fader listen: what the deck sounds like before its channel fader
+            std::copy(l, l + n, preL_[k]);
+            std::copy(r, r + n, preR_[k]);
+        }
         float pk = 0.0f;
         for (int i = 0; i < n; ++i) {
             const float g = d.fader.next();
@@ -802,7 +818,31 @@ void DjEngine::processBlock(float* outL, float* outR, int n) {
         if (!std::isfinite(b)) b = 0.0f;
         outL[i] += a;
         outR[i] += b;
+        sumL[i] = a;  // master as it leaves the DJ mixer (the cue mix blends it in)
+        sumR[i] = b;
         mp = std::max(mp, std::max(std::fabs(a), std::fabs(b)));
+    }
+    if (cueL) {
+        // Headphone cue: smoothed per-deck PFL gates (no clicks when a CUE button flips), cue/master
+        // blend and level. Finite and bounded; the output stage adds its own safety clip.
+        for (int k = 0; k < kDecks; ++k) pflSm_[k].setTarget(decks_[k]->get(kPfl) > 0.5f ? 1.0f : 0.0f);
+        cueMixSm_.setTarget(globals_[kCueMix].load(std::memory_order_relaxed));
+        cueLevelSm_.setTarget(dbToGain(globals_[kCueLevel].load(std::memory_order_relaxed)));
+        for (int i = 0; i < n; ++i) {
+            float cl = 0.0f, cr = 0.0f;
+            for (int k = 0; k < kDecks; ++k) {
+                const float g = pflSm_[k].next();
+                cl += preL_[k][i] * g;
+                cr += preR_[k][i] * g;
+            }
+            const float mx = cueMixSm_.next(), lv = cueLevelSm_.next();
+            float a = lv * ((1.0f - mx) * cl + mx * sumL[i]);
+            float b = lv * ((1.0f - mx) * cr + mx * sumR[i]);
+            if (!std::isfinite(a)) a = 0.0f;
+            if (!std::isfinite(b)) b = 0.0f;
+            cueL[i] += a;
+            cueR[i] += b;
+        }
     }
     masterPeak_.store(std::max(mp, masterPeak_.load(std::memory_order_relaxed) * 0.85f), std::memory_order_relaxed);
 }

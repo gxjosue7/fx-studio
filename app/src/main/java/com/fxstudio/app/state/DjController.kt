@@ -7,6 +7,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -55,6 +57,12 @@ class DjController(
     val fxCatalog: DjFxCatalog? = null,
     /** Sets a DrumEngine global by id (sampler quantize / drum machine sync). */
     private val setDrumGlobal: (String, Float) -> Unit = { _, _ -> },
+    /** Output latency of the stream in seconds (the playhead is drawn where the audio is HEARD). */
+    private val outputLatencyS: () -> Double = { 0.0 },
+    /** Output devices for the headphone cue (USB 4 channels). */
+    private val outputs: DjOutputs = object : DjOutputs {},
+    /** True when the current output route is Bluetooth (SPLIT warning). */
+    private val onBluetooth: () -> Boolean = { false },
 ) {
     private val lock = Any()
     private val _state = MutableStateFlow(normalize(initial))
@@ -135,6 +143,9 @@ class DjController(
         bridge.setSamplerGain(s.sampler.gainDb)
         setDrumGlobal("pad_quantize", s.sampler.quantize.toFloat())
         setDrumGlobal("sync_deck", if (s.sampler.syncMachine) 1f else 0f)
+        bridge.setGlobal(DjParam.G_CUE_MIX, s.cue.mix)
+        bridge.setGlobal(DjParam.G_CUE_LEVEL, s.cue.levelDb)
+        applyCueRoute(s.cue.mode, announce = false)
     }
 
     /** Beat grid of the track on a deck (BPM 0 = no grid: quantize and sync are off for it). */
@@ -155,6 +166,7 @@ class DjController(
         bridge.setParam(d, DjParam.XF_ASSIGN, k.assign(d).toFloat())
         bridge.setParam(d, DjParam.SYNC, if (k.sync) 1f else 0f)
         bridge.setParam(d, DjParam.KEY_LOCK, if (k.keyLock) 1f else 0f)
+        bridge.setParam(d, DjParam.PFL, if (k.pfl) 1f else 0f)
     }
 
     private fun pushMaster() = bridge.setGlobal(DjParam.G_MASTER, _state.value.masterDb + if (_ducked.value) DUCK_DB else 0f)
@@ -189,6 +201,40 @@ class DjController(
     fun setFader(d: Int, v: Float) = deck(d) { it.copy(fader = v.coerceIn(0f, 1f)) }
     fun setXfAssign(d: Int, a: Int) = deck(d) { it.copy(xfAssign = a.coerceIn(0, 2)) }
     fun setKeyLock(d: Int, on: Boolean) = deck(d) { it.copy(keyLock = on) }
+
+    // ================================================================ headphone cue
+    /** Deck in the headphones (pre-fader listen). Several decks may be cued at once. */
+    fun setPfl(d: Int, on: Boolean) = deck(d) { it.copy(pfl = on) }
+    fun togglePfl(d: Int) { if (d in 0 until DECKS) setPfl(d, !_state.value.decks[d].pfl) }
+    fun setCueMix(v: Float) {
+        val x = v.coerceIn(0f, 1f)
+        edit { it.copy(cue = it.cue.copy(mix = x)) }
+        bridge.setGlobal(DjParam.G_CUE_MIX, x)
+    }
+    fun setCueLevel(db: Float) {
+        val x = db.coerceIn(-40f, 6f)
+        edit { it.copy(cue = it.cue.copy(levelDb = x)) }
+        bridge.setGlobal(DjParam.G_CUE_LEVEL, x)
+    }
+    /** Routing of the cue; MULTI without a 4-channel USB device falls back to OFF (with a notice). */
+    fun setCueMode(mode: Int) {
+        val plan = applyCueRoute(mode.coerceIn(DjCueRouting.OFF, DjCueRouting.MULTI), announce = true)
+        edit { it.copy(cue = it.cue.copy(mode = plan.layout)) }
+    }
+    /** Re-plans the route (USB device attached / removed). */
+    fun onOutputDevicesChanged() {
+        val mode = _state.value.cue.mode
+        if (mode == DjCueRouting.OFF) return
+        val plan = applyCueRoute(mode, announce = true)
+        if (plan.layout != mode) edit { it.copy(cue = it.cue.copy(mode = plan.layout)) }
+    }
+    private fun applyCueRoute(mode: Int, announce: Boolean): DjCueRouting.Plan {
+        val plan = DjCueRouting.plan(mode, if (mode == DjCueRouting.MULTI) outputs.devices() else emptyList(), onBluetooth())
+        bridge.setGlobal(DjParam.G_CUE_MODE, plan.layout.toFloat())
+        outputs.apply(plan.deviceId, plan.channels)
+        if (announce) plan.note?.let { notice(it) }
+        return plan
+    }
 
     fun setCrossfader(v: Float) {
         val x = v.coerceIn(-1f, 1f)
@@ -227,7 +273,9 @@ class DjController(
         val playing = flags and 2 != 0 && flags and 8 == 0
         if (!playing || buf[8] <= 0.0) return pos
         val dt = ((nanoClock() - buf[8].toLong()) / 1e9).coerceIn(0.0, 0.08)
-        (pos + dt * buf[6]).coerceAtMost(buf[1])
+        // the engine position is what is being rendered now; it reaches the ears one output latency later
+        val lat = outputLatencyS().coerceIn(0.0, 0.4)
+        (pos + (dt - lat) * buf[6]).coerceIn(0.0, buf[1])
     }
 
     private fun markDirty(d: Int) {
@@ -452,10 +500,15 @@ class DjController(
         val e = entry(id) ?: return
         if (!force && e.analysisVersion >= ANALYSIS_VERSION) return
         publish(d, gen) { it.copy(analyzing = true) }
-        val out = DoubleArray(8)
+        val out = DoubleArray(10).also { it[8] = -1.0 }
         val ok = try { bridge.analyze(handle, out) } finally { publish(d, gen) { it.copy(analyzing = false) } }
+        storeAnalysis(id, ok, out)
+    }
+
+    private fun storeAnalysis(id: String, ok: Boolean, out: DoubleArray) {
         val bpm = if (ok) out[0].toFloat() else 0f
         val conf = if (ok) out[2].toFloat() else 0f
+        val key = if (ok) out[8].toInt().takeIf { it in 0..23 } ?: -1 else -1
         editTrack(id) { t ->
             val manual = t.bpmSource == 2 && t.bpm > 0f
             t.copy(
@@ -465,6 +518,8 @@ class DjController(
                 bpmConfidence = conf,
                 variableTempo = ok && out[3] > 0.5,
                 analysisVersion = ANALYSIS_VERSION,
+                key = key,
+                keyConfidence = if (key >= 0) out[9].toFloat() else 0f,
             )
         }
     }
@@ -649,6 +704,14 @@ class DjController(
     }
 
     /** Original tempo of the track on a deck, 0 when unknown. */
+    /** Key heard on a deck (the track's key moved by the speed change unless key lock is on); -1 = unknown. */
+    fun deckKey(d: Int): Int {
+        val e = entry(_loads.value.getOrNull(d)?.trackId) ?: return -1
+        val k = _state.value.decks.getOrNull(d) ?: return -1
+        val l = _live.value.getOrNull(d)
+        return DjKeys.shifted(e.key, if (l != null && l.loaded) l.effPitch else k.pitch, k.keyLock)
+    }
+
     fun trackBpm(d: Int): Float = entry(_loads.value.getOrNull(d)?.trackId)?.bpm ?: 0f
 
     /** Current tempo of a deck (track BPM × applied pitch, the master's while synced), 0 when unknown. */
@@ -823,6 +886,115 @@ class DjController(
             part.delete()
             val msg = if (t is SecurityException) "Sem acesso ao arquivo: adicione-o de novo à biblioteca" else "Falha ao decodificar: ${t.message ?: t.javaClass.simpleName}"
             publish(d, gen) { it.copy(decoding = false, error = msg) }
+        } finally {
+            if (handle != 0L) bridge.trackRelease(handle)
+        }
+    }
+
+    // ================================================================ library pre-analysis
+    /** Progress of the background analysis of the whole library (BPM, grid, key). */
+    data class PreAnalysis(val running: Boolean = false, val done: Int = 0, val total: Int = 0, val waiting: Boolean = false,
+                           val current: String? = null, val failed: Int = 0)
+    private val _pre = MutableStateFlow(PreAnalysis())
+    val preAnalysis: StateFlow<PreAnalysis> = _pre.asStateFlow()
+    private var preJob: Job? = null
+
+    private fun anyDeckPlaying(): Boolean = engineRunning() && _live.value.any { it.playing || it.scratching }
+
+    /**
+     * Analyses every library track without a current analysis, one at a time, on the IO dispatcher.
+     * It never competes with playback: it waits while any deck plays, and a decode in progress is
+     * abandoned (and retried later) as soon as a deck starts. Decoded tracks stay in the cache, so a
+     * later load is instant (the cache keeps its size limit; loaded tracks are never evicted).
+     */
+    fun startPreAnalysis() {
+        if (preJob?.isActive == true) return
+        preJob = scope.launch(io) {
+            val failed = HashSet<String>()
+            while (true) {
+                val todo = _state.value.library.filter { it.analysisVersion < ANALYSIS_VERSION && it.id !in failed }
+                val total = _state.value.library.size
+                if (todo.isEmpty()) { _pre.value = _pre.value.copy(running = false, waiting = false, current = null, done = total - failed.size, total = total); break }
+                val e = todo.first()
+                _pre.value = PreAnalysis(true, total - todo.size - failed.size, total, waiting = anyDeckPlaying(), current = e.title, failed = failed.size)
+                while (anyDeckPlaying()) { _pre.value = _pre.value.copy(waiting = true); delay(PRE_WAIT_MS) }
+                _pre.value = _pre.value.copy(waiting = false)
+                when (preAnalyzeOne(e)) {
+                    PreResult.OK -> {}
+                    PreResult.FAILED -> failed += e.id
+                    PreResult.INTERRUPTED -> delay(PRE_WAIT_MS)
+                }
+            }
+        }
+    }
+
+    fun stopPreAnalysis() {
+        preJob?.cancel()
+        preJob = null
+        _pre.value = _pre.value.copy(running = false, waiting = false, current = null)
+    }
+
+    private enum class PreResult { OK, FAILED, INTERRUPTED }
+
+    private suspend fun preAnalyzeOne(e: DjTrackEntry): PreResult {
+        val key = DjLibrary.cacheKey(e)
+        val out = DoubleArray(10).also { it[8] = -1.0 }
+        if (cache.pcm(key).exists()) {
+            val h = bridge.trackOpen(cache.pcm(key).path)
+            if (h != 0L) {
+                try {
+                    val ok = bridge.analyze(h, out)
+                    storeAnalysis(e.id, ok, out)
+                    return if (ok) PreResult.OK else PreResult.FAILED
+                } finally { bridge.trackRelease(h) }
+            }
+            cache.delete(key)
+        }
+        val part = cache.part(key, nanoClock())
+        var handle = 0L
+        var written = 0L
+        var rate = 44100
+        var truncated = false
+        val wb = WaveformBuilder()
+        var interrupted = false
+        try {
+            val r = coroutineScope {
+                val decodeJob = async {
+                    decoder.decode(e.uri, object : TrackSink {
+                        override fun begin(sampleRate: Int, capacityFrames: Long): Boolean {
+                            rate = sampleRate
+                            if (cache.dir.apply { mkdirs() }.usableSpace in 1 until capacityFrames * 4 + 64L * 1024 * 1024) return false
+                            handle = bridge.trackCreate(part.path, sampleRate.toFloat(), capacityFrames)
+                            return handle != 0L
+                        }
+                        override fun write(stereo: ShortArray, frames: Int) {
+                            if (handle == 0L) return
+                            val w = bridge.trackAppend(handle, stereo, frames)
+                            if (w < frames) truncated = true
+                            if (w > 0) { wb.add(stereo, w); written += w }
+                        }
+                    })
+                }
+                val watch = launch { while (true) { if (anyDeckPlaying()) { interrupted = true; decodeJob.cancel(); break }; delay(PRE_WATCH_MS) } }
+                try { decodeJob.await() } catch (c: CancellationException) { if (interrupted) null else throw c } finally { watch.cancel() }
+            }
+            if (interrupted || r == null) { part.delete(); return PreResult.INTERRUPTED }
+            if (handle == 0L || written == 0L) { part.delete(); return PreResult.FAILED }
+            bridge.trackFinish(handle)
+            wb.finish()
+            val ok = bridge.analyze(handle, out)
+            storeAnalysis(e.id, ok, out)
+            if (r.complete && !truncated && part.renameTo(cache.pcm(key))) {
+                cache.writeWave(key, DjWave(rate, written, wb.snapshot()))
+                cache.trim(_state.value.loaded.mapNotNull { id -> entry(id)?.let(DjLibrary::cacheKey) }.toSet())
+            } else part.delete()
+            return if (ok) PreResult.OK else PreResult.FAILED
+        } catch (c: CancellationException) {
+            part.delete()
+            throw c
+        } catch (t: Throwable) {
+            part.delete()
+            return PreResult.FAILED
         } finally {
             if (handle != 0L) bridge.trackRelease(handle)
         }
@@ -1016,7 +1188,9 @@ class DjController(
         const val DUCK_DB = -12f
         const val MAX_NAME = 80
         /** Analysis version (DjAnalysis kDjAnalysisVersion): older results are recomputed on load. */
-        const val ANALYSIS_VERSION = 1
+        const val PRE_WAIT_MS = 1500L
+        const val PRE_WATCH_MS = 200L
+        const val ANALYSIS_VERSION = 2  // 2: + musical key
         /** Audio under one jog turn (must match DjEngine::kFramesPerRevSeconds). */
         const val FRAMES_PER_REV_S = 1.8
         val PITCH_RANGES = floatArrayOf(0.08f, 0.16f, 0.5f)
