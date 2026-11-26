@@ -41,6 +41,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableLongState
 import androidx.compose.runtime.State
@@ -96,6 +98,7 @@ import com.fxstudio.app.ui.components.HwPad
 import com.fxstudio.app.ui.components.HwPress
 import com.fxstudio.app.ui.components.HwRoundButton
 import com.fxstudio.app.ui.components.JogFaceState
+import com.fxstudio.app.ui.components.LocalHwWide
 import com.fxstudio.app.ui.components.drawFaderCapH
 import com.fxstudio.app.ui.components.drawFaderCapV
 import com.fxstudio.app.ui.components.drawFaderSlotV
@@ -176,8 +179,28 @@ private val JUMP_PADS = doubleArrayOf(-16.0, -8.0, -4.0, -1.0, 1.0, 4.0, 8.0, 16
 /** Per-frame positions of both decks, updated by the screen's frame loop (draw-phase only). */
 private class DjFrame(val tick: MutableLongState, val pos: DoubleArray)
 
+/**
+ * Scale of the controller on a big window (desktop). The layout is designed for ~880 × 400-500 dp (a phone in landscape); on a
+ * larger window the WHOLE controller is scaled up uniformly (density), so every knob, fader, jog and label keeps its proportions
+ * and the full controller stays in view without scrolling; the height that is left over (windows are taller than phones) goes to
+ * a bigger jog and pads. Phones (< 1000 dp wide) are never scaled.
+ */
+internal fun hwScale(widthDp: Float, heightDp: Float): Float =
+    if (widthDp < 1000f) 1f else min(widthDp / 880f, heightDp / 420f).coerceIn(1f, 2.6f)
+
 @Composable
 fun DjScreen(graph: AppGraph, actions: UiActions, onExit: () -> Unit) {
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val k = hwScale(maxWidth.value, maxHeight.value)
+        val den = LocalDensity.current
+        CompositionLocalProvider(LocalDensity provides Density(den.density * k, den.fontScale), LocalHwWide provides (k > 1.02f)) {
+            DjScreenContent(graph, actions, onExit)
+        }
+    }
+}
+
+@Composable
+private fun DjScreenContent(graph: AppGraph, actions: UiActions, onExit: () -> Unit) {
     val dj = graph.dj
     val state by dj.state.collectAsState()
     val loads by dj.loads.collectAsState()
@@ -515,7 +538,18 @@ private fun DeckPanel(graph: AppGraph, d: Int, settings: DjDeckSettings, load: D
     var mode by rememberSaveable { mutableStateOf(PadMode.HOT_CUE) }
     var shift by remember { mutableStateOf(false) }
     val haptics = LocalHaptics.current
+    val wide = LocalHwWide.current
     Column(modifier.hwPlate(10.dp, screws = true).padding(6.dp)) {
+        if (wide) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(6.dp).clip(CircleShape).background(DjColors.deck[d]))
+                Spacer(Modifier.width(5.dp))
+                HwLabel("DECK " + deckName(d), color = Hw.SteelHi, size = 8.sp)
+                Spacer(Modifier.weight(1f))
+                HwLabel("PERFORMANCE PADS", size = 6.5.sp)
+            }
+            Spacer(Modifier.height(2.dp))
+        }
         Overview(dj, d, load, live, frame, Modifier.fillMaxWidth().height(16.dp))
         Spacer(Modifier.height(3.dp))
         BoxWithConstraints(Modifier.fillMaxWidth().weight(1f)) {
@@ -551,6 +585,7 @@ private fun DeckPanel(graph: AppGraph, d: Int, settings: DjDeckSettings, load: D
                 }
                 // ---- centre: jog + performance pads ----
                 Column(Modifier.weight(1f).fillMaxHeight(), horizontalAlignment = Alignment.CenterHorizontally) {
+                    if (wide) Spacer(Modifier.weight(1f))  // a tall window: the jog sits centred between the waveform and the pads
                     JogWheel(dj, d, settings, load, live, frame, Modifier.size(jog).testTag("dj_jog_$d"))
                     Spacer(Modifier.weight(1f))
                     Row(Modifier.fillMaxWidth().height(modeH), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
@@ -585,6 +620,7 @@ private fun DeckPanel(graph: AppGraph, d: Int, settings: DjDeckSettings, load: D
                     Spacer(Modifier.height(3.dp))
                     ToggleKey("KEY", settings.keyLock, Fx.Cyan, Modifier.fillMaxWidth().testTag("dj_key_$d"), small = true) { dj.setKeyLock(d, !settings.keyLock) }
                     Spacer(Modifier.height(3.dp))
+                    if (wide) { HwLabel("TEMPO"); Spacer(Modifier.height(2.dp)) }
                     // while following, the fader shows the tempo SYNC applies and does not move it
                     PitchFader(if (synced) settings.copy(pitch = effPitch.coerceIn(-settings.pitchRange, settings.pitchRange)) else settings,
                         locked = synced,
@@ -830,16 +866,28 @@ private fun PitchFader(settings: DjDeckSettings, onChange: (Float) -> Unit, onRe
 @Composable
 private fun MixerPanel(dj: DjController, decks: List<DjDeckSettings>, crossfader: Float, curve: Int, masterDb: Float, samplerDb: Float,
                        live: State<List<DeckLive>>, modifier: Modifier) {
+    val wide = LocalHwWide.current
     Column(modifier.hwPlate(10.dp, top = Color(0xFF22262C), bottom = Color(0xFF0F1114), screws = true).padding(5.dp)) {
+        if (wide) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                HwLabel("CH A", color = DjColors.deck[0], size = 8.sp)
+                Spacer(Modifier.weight(1f))
+                HwLabel("MIXER", color = Hw.SteelHi, size = 8.sp)
+                Spacer(Modifier.weight(1f))
+                HwLabel("CH B", color = DjColors.deck[1], size = 8.sp)
+            }
+            Spacer(Modifier.height(2.dp))
+        }
         Row(Modifier.fillMaxWidth().weight(1f)) {
             ChannelStrip(dj, 0, decks[0], live, Modifier.weight(1f).fillMaxHeight())
-            Column(Modifier.width(48.dp).fillMaxHeight(), horizontalAlignment = Alignment.CenterHorizontally) {
+            Column(Modifier.width(if (wide) 72.dp else 48.dp).fillMaxHeight(), horizontalAlignment = Alignment.CenterHorizontally) {
                 DjKnob("MASTER", (masterDb + 24f) / 30f, bipolar = false, color = Hw.Orange, onChange = { dj.setMasterDb(it * 30f - 24f) },
                     onReset = { dj.setMasterDb(0f) }, size = 34.dp)
                 Text("%+.0f dB".format(masterDb), color = Fx.TextDim, fontSize = 7.sp)
                 Spacer(Modifier.height(4.dp))
                 Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
                     Meter({ live.value[0].masterPeak }, Modifier.width(6.dp).fillMaxHeight())
+                    if (wide) MeterScale(Modifier.width(24.dp).fillMaxHeight())
                     Meter({ live.value[0].masterPeak }, Modifier.width(6.dp).fillMaxHeight())
                 }
                 Spacer(Modifier.height(4.dp))
@@ -863,7 +911,7 @@ private fun MixerPanel(dj: DjController, decks: List<DjDeckSettings>, crossfader
 private fun ChannelStrip(dj: DjController, d: Int, k: DjDeckSettings, live: State<List<DeckLive>>, modifier: Modifier) {
     BoxWithConstraints(modifier.padding(horizontal = 2.dp)) {
         // five knobs + label each + the CUE key share the height: bigger knobs when the screen allows
-        val kn = ((maxHeight - 18.dp) / 5f - 11.dp).coerceIn(24.dp, 36.dp)
+        val kn = ((maxHeight - 18.dp) / 5f - 11.dp).coerceIn(24.dp, if (LocalHwWide.current) 46.dp else 36.dp)
         Row(Modifier.fillMaxSize()) {
             Column(Modifier.weight(1f).fillMaxHeight(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.SpaceBetween) {
                 DjKnob("TRIM", (k.trimDb + 24f) / 36f, bipolar = false, color = Hw.Orange, onChange = { dj.setTrim(d, it * 36f - 24f) }, onReset = { dj.setTrim(d, 0f) }, size = kn)
@@ -949,6 +997,19 @@ private fun AssignSwitch(value: Int, onChange: (Int) -> Unit) {
                 .padding(horizontal = 6.dp, vertical = 2.dp), contentAlignment = Alignment.Center) {
                 Text(t, color = if (on) Hw.Orange else Hw.SilkDim, fontSize = 8.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
             }
+        }
+    }
+}
+
+/** dB scale printed between the master meters (same mapping as [Meter]: -48..+3 dB). */
+@Composable
+private fun MeterScale(modifier: Modifier) {
+    Canvas(modifier) {
+        for ((db, txt) in listOf(3 to "", 0 to "0", -6 to "-6", -12 to "-12", -24 to "-24", -36 to "-36", -48 to "")) {
+            val y = size.height * (1f - (db + 48f) / 51f)
+            drawLine(if (db == 0) Hw.Orange else Hw.SilkDim, Offset(0f, y), Offset(size.width * 0.28f, y), 1.2f)
+            drawLine(if (db == 0) Hw.Orange else Hw.SilkDim, Offset(size.width * 0.72f, y), Offset(size.width, y), 1.2f)
+            if (txt.isNotEmpty()) drawLabel(txt, Offset(size.width * 0.5f - txt.length * 3.4f, y + 3.5f), if (db == 0) Hw.Orange else Hw.Silk)
         }
     }
 }

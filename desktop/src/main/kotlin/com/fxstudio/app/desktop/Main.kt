@@ -2,6 +2,10 @@ package com.fxstudio.app.desktop
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -10,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -43,6 +48,9 @@ import com.fxstudio.app.ui.LibraryScreen
 import com.fxstudio.app.ui.LocalBackDispatcher
 import com.fxstudio.app.ui.StudioScreen
 import com.fxstudio.app.ui.UiActions
+import com.fxstudio.app.ui.components.Hw
+import com.fxstudio.app.ui.components.hwKeyFace
+import com.fxstudio.app.ui.components.hwPlate
 import com.fxstudio.app.ui.theme.Fx
 import com.fxstudio.app.ui.theme.FxTheme
 import java.io.File
@@ -84,24 +92,33 @@ fun DesktopRoot(graph: AppGraph, actions: UiActions) {
     val runtime by AudioRuntime.state.collectAsState()
     LaunchedEffect(tab) { graph.djVisible.value = tab == DesktopTab.DJ }
     Column(Modifier.fillMaxSize().background(Fx.Bg)) {
-        Row(Modifier.fillMaxWidth().height(30.dp).background(Color(0xFF0B0C10)).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("FX STUDIO", color = Fx.Cyan, fontSize = 12.sp, fontWeight = FontWeight.Black)
-            Spacer(Modifier.width(16.dp))
+        // Header strip: graphite plate, wordmark, tabs as physical keys with an orange LED, engine status LED.
+        Row(Modifier.fillMaxWidth().height(36.dp).hwPlate(0.dp, top = Hw.G2, bottom = Hw.G1).padding(horizontal = 10.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            Text("FX", color = Hw.Orange, fontSize = 13.sp, fontWeight = FontWeight.Black, letterSpacing = 1.sp)
+            Text(" STUDIO", color = Hw.SteelHi, fontSize = 13.sp, fontWeight = FontWeight.Black, letterSpacing = 1.sp)
+            Spacer(Modifier.width(18.dp))
             DesktopTab.entries.forEach { t ->
                 val sel = t == tab
-                Box(Modifier.padding(horizontal = 2.dp).background(if (sel) Fx.Panel3 else Color.Transparent).clickable { tab = t }
-                    .padding(horizontal = 14.dp, vertical = 5.dp).testTag("tab_${t.name}")) {
-                    Text(t.label, color = if (sel) Fx.Text else Fx.TextDim, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                val src = remember { MutableInteractionSource() }
+                val pressed by src.collectIsPressedAsState()
+                Box(Modifier.padding(horizontal = 3.dp).height(26.dp).hwKeyFace(Hw.Orange, sel, pressed, 4.dp)
+                    .clickable(interactionSource = src, indication = null) { tab = t }
+                    .padding(horizontal = 18.dp).testTag("tab_${t.name}"), contentAlignment = Alignment.Center) {
+                    Text(t.label, color = if (sel) Color.White else Hw.Silk, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.6.sp)
                 }
             }
             Spacer(Modifier.weight(1f))
+            val bad = runtime.error != null || !graph.nativeOk
             val engine = when {
                 !graph.nativeOk -> "motor de áudio indisponível (fxstudio.dll)"
                 runtime.running -> "áudio: ${runtime.source?.label ?: ""}"
                 runtime.error != null -> runtime.error!!
                 else -> "áudio parado"
             }
-            Text(engine, color = if (runtime.error != null || !graph.nativeOk) Fx.Red else Fx.TextDim, fontSize = 11.sp, maxLines = 1)
+            Box(Modifier.size(7.dp).clip(CircleShape).background(if (bad) Hw.Red else if (runtime.running) Hw.Green else Hw.SilkDim))
+            Spacer(Modifier.width(6.dp))
+            Text(engine, color = if (bad) Fx.Red else Hw.Silk, fontSize = 11.sp, maxLines = 1)
         }
         Box(Modifier.weight(1f).fillMaxWidth()) {
             when (tab) {

@@ -13,6 +13,7 @@ import com.fxstudio.app.ui.theme.FxTheme
 import kotlinx.coroutines.launch
 import org.jetbrains.skia.EncodedImageFormat
 import org.junit.AfterClass
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.BeforeClass
 import org.junit.Test
@@ -58,10 +59,10 @@ class DjScreenshotTest {
         Thread.sleep(400)
     }
 
-    private fun shot(name: String, wDp: Int, hDp: Int, density: Float) {
+    private fun shot(name: String, wDp: Int, hDp: Int, density: Float, desktopRoot: Boolean = false) {
         val actions = UiActions(startSource = { graph.startSource(it) }, stopEngine = {})
         val scene = ImageComposeScene(width = (wDp * density).toInt(), height = (hDp * density).toInt(), density = Density(density)) {
-            CompositionLocalProvider(LocalBackDispatcher provides BackDispatcher()) { FxTheme { DjScreen(graph, actions, onExit = {}) } }
+            CompositionLocalProvider(LocalBackDispatcher provides BackDispatcher()) { FxTheme { if (desktopRoot) DesktopRoot(graph, actions) else DjScreen(graph, actions, onExit = {}) } }
         }
         var t = 0L
         repeat(25) { scene.render(t); t += 33_000_000L; Thread.sleep(16) }
@@ -72,13 +73,24 @@ class DjScreenshotTest {
         assertTrue(data.bytes.size > 5000)
     }
 
+    @Test fun phonesAreNeverScaledAndDesktopsScaleUniformly() {
+        assertEquals(1f, com.fxstudio.app.ui.hwScale(873f, 393f), 0f)
+        assertEquals(1f, com.fxstudio.app.ui.hwScale(999f, 900f), 0f)
+        assertEquals(1.25f, com.fxstudio.app.ui.hwScale(1100f, 610f), 0.01f)
+        assertEquals(1.545f, com.fxstudio.app.ui.hwScale(1360f, 770f), 0.01f)
+        assertTrue(com.fxstudio.app.ui.hwScale(5000f, 3000f) <= 2.6f)
+    }
+
     @Test fun renderAllSizes() {
         prepareDecks()
         shot("dj-mobile-873x393", 873, 393, 2.75f)
         shot("dj-mobile-small-740x360", 740, 360, 2.0f)
         shot("dj-mobile-tall-915x412", 915, 412, 2.6f)
-        shot("dj-desktop-1360x800", 1360, 770, 1.0f)
-        shot("dj-desktop-1100x640", 1100, 610, 1.0f)
-        shot("dj-desktop-1920x1080", 1920, 1040, 1.0f)
+        shot("dj-desktop-1360x800", 1360, 800, 1.0f, desktopRoot = true)
+        shot("dj-desktop-1100x640", 1100, 640, 1.0f, desktopRoot = true)
+        shot("dj-desktop-1920x1080", 1920, 1080, 1.0f, desktopRoot = true)
+        shot("dj-desktop-2560x1440", 2560, 1440, 1.0f, desktopRoot = true)
+        shot("dj-desktop-ultrawide-2560x1080", 2560, 1080, 1.0f, desktopRoot = true)
+        shot("dj-desktop-4-3-1280x1024", 1280, 1024, 1.0f, desktopRoot = true)
     }
 }

@@ -228,6 +228,10 @@ Redesign **visual** do DJ Mode (a lógica e o motor de áudio não mudaram): a t
 - Paleta do app: grafite + laranja (`Fx.Orange`); barra de navegação, `Knob`, `GlowButton` e `Panel` dos outros modos usam os mesmos materiais.
 - **Teste visual (computador):** `desktop/src/test/.../DjScreenshotTest.kt` desenha a tela real fora da janela em vários tamanhos (celular e desktop) e salva PNGs em `desktop/build/screenshots/`. O `DjUiTest` (Robolectric) continua a testar os controles em paisagem. **Não** substitui olhar no Redmi.
 
+### Desktop (1.7.0, fase 2)
+
+O desktop usa a **mesma** tela do celular, escalada: abaixo de 1000 dp de largura nada muda; acima, o controlador inteiro é ampliado por densidade (`hwScale` em `DjScreen.kt`: `min(largura/880 dp, altura/420 dp)`, máx. 2,6×), então jog, knobs, faders, pads e textos mantêm as proporções e a controladora aparece inteira, sem rolagem, de 1100×640 até 4K/ultrawide. A altura que sobra (janelas são mais altas que celulares) centraliza o jog entre a forma de onda e os pads. Em janela grande (`LocalHwWide`) entra o acabamento extra: plaquetas **DECK A/B**, **MIXER**/**CH A**/**CH B**, **TEMPO**, **escala em dB** entre os VUs do master, knobs maiores. O cabeçalho do app (abas DJ · BIBLIOTECA · ESTÚDIO) também é uma placa com teclas de LED laranja. Instalador/portátil pelo workflow do Windows (`desktop-v1.7.0`).
+
 ### Comportamento corrigido junto (1.7.0)
 
 - **SHIFT é uma trava:** um toque prende, outro solta (antes era preciso segurar o dedo).

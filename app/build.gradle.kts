@@ -20,8 +20,12 @@ android {
     compileSdk = 36
     ndkVersion = "27.3.13750724"
 
+    // -PsideBySide: a build that installs NEXT TO the installed FX Studio (other package, other name, own data). Needed when the
+    // signing key changed (the debug key of a new build environment): Android refuses to update an app signed with another key.
+    val sideBySide = project.hasProperty("sideBySide")
     defaultConfig {
-        applicationId = "com.fxstudio.app"
+        applicationId = "com.fxstudio.app" + if (sideBySide) ".v17" else ""
+        manifestPlaceholders["appLabel"] = if (sideBySide) "FX Studio 1.7" else "@string/app_name"
         minSdk = 29          // AudioPlaybackCapture requires Android 10 (API 29)
         targetSdk = 36
         versionCode = 11

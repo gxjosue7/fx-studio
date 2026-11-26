@@ -105,7 +105,15 @@ fun DrawScope.drawLineBatch(points: FloatArray, count: Int, paint: LinePaint) {
     drawIntoCanvas { it.nativeCanvas.drawLines(paint.scratch, paint.paint) }
 }
 
-private val labelTypeface by lazy { FontMgr.default.matchFamilyStyle(null, FontStyle.BOLD) }
+/**
+ * Bold UI typeface for the labels drawn on the canvas (crossfader A/B, meter scale). A null family is not guaranteed to match
+ * anything (it matched nothing on a machine without a default font, so the labels vanished): try the usual families first.
+ */
+private val labelTypeface by lazy {
+    listOf("Segoe UI", "Arial", "DejaVu Sans", "Liberation Sans", "Noto Sans", "Helvetica", "sans-serif")
+        .firstNotNullOfOrNull { FontMgr.default.matchFamilyStyle(it, FontStyle.BOLD) }
+        ?: FontMgr.default.legacyMakeTypeface("", FontStyle.BOLD)
+}
 
 fun DrawScope.drawLabel(text: String, at: Offset, color: Color) {
     val font = Font(labelTypeface, 9.5.dp.toPx())

@@ -41,7 +41,7 @@ jobs:
           }
           $md = Get-Content entregas/LEIA-ME.md -Raw -Encoding UTF8
           $md = [regex]::Replace($md, "(?s)\r?\n<!-- pc:inicio -->.*?<!-- pc:fim -->\r?\n", "`n")
-          $sec = @("", "<!-- pc:inicio -->", "## PC (Windows) — FX Studio Desktop 1.6.0", "",
+          $sec = @("", "<!-- pc:inicio -->", "## PC (Windows) — FX Studio Desktop 1.7.0", "",
             "| Arquivo | Bytes | SHA-256 |", "|---|---|---|") + $rows + @("",
             "- **FX-Studio-pc.msi**: instalador (Windows 10/11, 64 bits). **FX-Studio-pc-portatil.zip**: sem instalar, extrair e abrir ``FX Studio.exe``.",
             "- Abas DJ, Biblioteca e Estúdio (mesmo motor do celular). Áudio pelo WASAPI; faixas WAV, MP3 e FLAC; MIDI USB (conecte antes de abrir o app).",
@@ -51,7 +51,7 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add entregas/FX-Studio-pc.msi entregas/FX-Studio-pc-portatil.zip entregas/LEIA-ME.md
-          git commit -m "Entregas: FX Studio PC (Windows) 1.6.0"
+          git commit -m "Entregas: FX Studio PC (Windows) 1.7.0"
           git pull --rebase origin main
           git push origin HEAD:main
       - uses: actions/upload-artifact@v4
@@ -63,8 +63,8 @@ jobs:
       - name: Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: desktop-v1.6.0
-          name: FX Studio Desktop 1.6.0 (Windows)
+          tag_name: desktop-v1.7.0
+          name: FX Studio Desktop 1.7.0 (Windows)
           body: "FX Studio para Windows: DJ Mode, Biblioteca e Estúdio. Instalador MSI ou zip portátil (abrir FX Studio.exe)."
           files: |
             entregas/FX-Studio-pc.msi
