@@ -1,13 +1,16 @@
-# Entregas — FX Studio 1.7.0 (Android: redesign de controladora + correções) · PC 1.6.0
+# Entregas — FX Studio 1.7.1 (Android) · PC 1.7.1 pelo workflow do Windows
 
-## ⚠ Leia antes de instalar (assinatura mudou)
+## Atualizar por cima (assinatura)
 
-Este ambiente de build é novo e gerou **outra chave debug**: certificado SHA-256 `4d8401e68c4c6322d9b3832655579c8d809daaa198865fba8da095ef178617f5` (as versões anteriores usavam `19a97603…`). Consequência: **o Android não instala a 1.7.0 por cima da 1.5.2** ("aplicativo não instalado / pacote conflita"). Para testar, desinstale o FX Studio antes (isso apaga a biblioteca do DJ, presets e kits salvos no app). A keystore original (CN=FX Studio) continua inexistente; uma chave definitiva guardada fora do repositório segue pendente (`docs/PROXIMA_SESSAO.md`). Os dois APKs abaixo têm a **mesma** chave e são assinados e instaláveis (**só com o app antigo desinstalado**: não há como atualizar por cima, a chave antiga se perdeu). Alternativa que não apaga nada: `./gradlew :app:assembleRelease -PsideBySide` gera um APK que instala AO LADO (pacote `com.fxstudio.app.v17`, nome "FX Studio 1.7", dados separados); as próximas versões feitas com esta mesma chave só instalam por cima se ela for preservada.
+Os APKs 1.7.1 são assinados com a **mesma chave da 1.7.0** (certificado SHA-256 `4d8401e68c4c6322d9b3832655579c8d809daaa198865fba8da095ef178617f5`): **instalam por cima da 1.7.0, sem desinstalar**. Quem está na 1.5.2 ou anterior (chave `19a97603…`, perdida) precisa desinstalar uma vez. **Cuidado para as próximas versões:** essa chave só existe no ambiente de build; para continuar atualizando por cima ela tem de ser preservada fora do ambiente (ver `docs/PROXIMA_SESSAO.md`).
 
 | Arquivo | Bytes | SHA-256 |
 |---|---|---|
-| FX-Studio-debug.apk | 75336678 | 372b15e77dec6c0eba980c002e8809ad898856ca76703d23897e97cb9b5ba273 |
-| FX-Studio-release.apk | 10218808 | 185c8a3ad433522dc466f341c2615c3191f549777af6d8ac997e86e76f44b968 |
+| FX-Studio-debug.apk | 72769723 | fbecb84ba467f495ff20b5ff7ece13620ec0304681892b9ee72da5b34e1d3646 |
+| FX-Studio-release.apk | 10235192 | ddcc5d467a2ba7375e01e7655b6f3b4500bf64614ca3231efde1d924d7cbf1ec |
+
+- **Novo na 1.7.1:** bancos de pads **HOT · LOOP · FX · SMPL · PERF · SFX · MEUS** (**ROLL** e **JUMP** removidos); **REV** agora é o pad 8 do banco **FX**; **MEUS** é um banco livre e vazio (por deck, 2 páginas de 8 com SHIFT; toque de novo na aba para editar) onde se coloca qualquer efeito; os **FX pads piscam em RGB** enquanto o efeito está realmente rodando; **volume maior** nos Sound FX (níveis igualados com limitador suave; banco SFX em 0 dB em vez de −3 dB) e nos sons de PERF (Noise Sweep, Vinyl Noise e caudas de Echo/Reverb Out). Detalhes em `docs/DJ.md` (seção 1.7.1).
+- Testado no computador: 5170 verificações nativas, 184 testes JVM/Robolectric, 8 testes do desktop. **Não validado no aparelho:** o volume (ouvido na JBL), a aparência do pisca RGB e o toque nos novos bancos precisam ser conferidos no Redmi.
 
 - **Novo na 1.7.0 (Android):** visual de **controladora profissional** no DJ Mode (jog com anel de LEDs e display central, knobs 3D, faders com escala, pads RGB, VU em segmentos, teclas físicas com LED) e nos componentes dos demais modos (paleta grafite + laranja). Detalhes em `docs/DJ.md` (seção 1.7.0). **SHIFT agora é trava** (um toque prende, outro solta). **Efeitos PERF que param o deck** (Vinyl/Quick/Slow Brake, Brake Echo, Turntable Stop, Spinback, Reverse Spin, Start/Stop e os *Out*): segundo toque durante o efeito cancela e a música volta; depois da parada, o mesmo pad religa o deck. **Biblioteca do DJ:** o scroll não trava mais quando o polegar desvia para a direita.
 - Testado no computador: 5153 verificações nativas, 177 testes JVM/Robolectric (incl. `DjUiTest` em paisagem), 6 testes do desktop, renderização visual da tela do DJ em vários tamanhos (celular e desktop). **Não validado no aparelho** (Redmi Note 13 4G + JBL/Spotify): aparência real, toque nos pads/jog/faders, fluidez e os efeitos de parada precisam ser conferidos no celular.

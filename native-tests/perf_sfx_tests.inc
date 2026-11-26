@@ -172,6 +172,39 @@ static void testCancelStoppingEffects() {
     }
 }
 
+static double rmsDbOf(const std::vector<float>& x, size_t a, size_t b) {
+    double e = 0; for (size_t i = a; i < b && i < x.size(); ++i) e += (double)x[i] * x[i];
+    return 10.0 * std::log10(e / std::max<size_t>(1, b - a) + 1e-12);
+}
+static void testPerfLevels() {
+    // The generated PERF sounds must be audible next to a mastered track (the reference deck plays at about -11 dB RMS):
+    // before, the noise riser added ~1 dB at its peak, the vinyl noise sat 37 dB under the music and the tails died under it.
+    const float sr = 48000.0f;
+    double dry = 0;
+    {   std::unique_ptr<DjEngine> e(gridDeck()); Stereo s = djtest::render(*e, (int)(1.0 * sr)); dry = rmsDbOf(s.l, 0, s.l.size()); }
+    for (int id : {kPfEchoOut, kPfDelayOut, kPfSpiralEcho, kPfReverbOut}) {
+        std::unique_ptr<DjEngine> e(gridDeck()); e->command(0, D::kPerf, id, 1.0);
+        Stereo s = djtest::render(*e, (int)(3.0 * sr));
+        const double first = rmsDbOf(s.l, (size_t)(0.2 * sr), (size_t)(0.5 * sr));
+        CHECK(first > dry - 4.0, "out %d: the first repeats / tail are near the dry level (%.1f dB vs %.1f dB)", id, first, dry);
+        CHECK(first < dry + 3.0, "out %d: and do not overshoot it (%.1f dB)", id, first);
+        CHECK(drumtest::finite(s) && drumtest::peakOf(s) < 4.0f, "out %d: finite and bounded", id);
+    }
+    {   std::unique_ptr<DjEngine> e(gridDeck()); e->command(0, D::kPerf, kPfNoiseSweep, 1.0);
+        Stereo s = djtest::render(*e, (int)(2.5 * sr));
+        const double end = rmsDbOf(s.l, (size_t)(1.5 * sr), (size_t)(2.0 * sr));
+        CHECK(end > dry + 3.0, "noise sweep: the riser clearly adds to the music at its peak (%.1f dB vs %.1f dB)", end, dry);
+        CHECK(drumtest::finite(s) && drumtest::peakOf(s) < 4.0f, "noise sweep: finite and bounded (peak %.2f)", drumtest::peakOf(s));
+    }
+    {   std::unique_ptr<DjEngine> e(gridDeck()); e->command(0, D::kPause); djtest::render(*e, 4800); e->command(0, D::kPerf, kPfVinylNoise, 1.0);
+        Stereo s = djtest::render(*e, (int)(2.0 * sr));
+        const double v = rmsDbOf(s.l, (size_t)(0.5 * sr), s.l.size());
+        float pk = 0; for (float x : s.l) pk = std::max(pk, std::fabs(x));
+        CHECK(v > -42.0 && v < -20.0, "vinyl noise: audible but a texture, not a wall (%.1f dB)", v);
+        CHECK(pk < 0.9f, "vinyl noise: crackles stay under the ceiling (%.2f)", pk);
+    }
+}
+
 static void testOutTailsAndPost() {
     const float sr = 48000.0f;
     {   // echo out: the deck stops after 1/4 beat, the echo keeps ringing, then dies away
@@ -230,8 +263,8 @@ static void testOutTailsAndPost() {
 static void testSfxCatalog() {
     const auto& c = sfxCatalog();
     std::set<std::string> ids, cats;
-    bool ok = true, levels = true;
-    double worstMs = 0;
+    bool ok = true, levels = true, loud = true;
+    double worstMs = 0, worstRms = 0;
     for (const auto& s : c) {
         ids.insert(s.id);
         cats.insert(s.category);
@@ -244,6 +277,14 @@ static void testSfxCatalog() {
         float pk = 0;
         for (float x : out) { if (!std::isfinite(x)) ok = false; pk = std::max(pk, std::fabs(x)); }
         if (!(pk > 0.85f && pk < 0.9f)) { levels = false; std::printf("  %s: peak %.3f\n", s.id, pk); }
+        {   // loudness (active RMS): the transient sounds used to sit 10-15 dB under the sirens; now none is under -17.5 dB
+            const int w = 2400; double mx = 0; std::vector<double> e;
+            for (size_t s0 = 0; s0 + w <= (size_t)frames; s0 += w) { double acc = 0; for (size_t k = s0; k < s0 + w; ++k) acc += 0.5 * ((double)out[k * 2] * out[k * 2] + (double)out[k * 2 + 1] * out[k * 2 + 1]); e.push_back(acc / w); mx = std::max(mx, e.back()); }
+            double sum = 0; int cnt = 0; for (double x : e) if (x > mx * 1e-3) { sum += x; ++cnt; }
+            const double db = cnt ? 10.0 * std::log10(sum / cnt + 1e-12) : -120.0;
+            worstRms = std::min(worstRms, db);
+            if (db < -17.5) { loud = false; std::printf("  %s: active rms %.1f dB\n", s.id, db); }
+        }
         if (s.beats > 0 && std::abs(frames - (int)(s.beats * 60.0f / 128.0f * 48000.0f)) > 2) { ok = false; std::printf("  %s: %d frames\n", s.id, frames); }
         if (beats != s.beats) ok = false;
     }
@@ -252,6 +293,7 @@ static void testSfxCatalog() {
     CHECK(cats.size() == 7, "7 categories");
     CHECK(ok, "every sound renders finite audio of the declared length");
     CHECK(levels, "every sound at -1 dBFS");
+    CHECK(loud, "every sound is loud enough next to a track (active RMS >= -17.5 dB, quietest %.1f dB)", worstRms);
     std::vector<float> a, b;
     float bt;
     renderSfx("whip_crack", 48000.0f, a, bt);

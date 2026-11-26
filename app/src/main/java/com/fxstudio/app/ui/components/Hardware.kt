@@ -1,6 +1,11 @@
 package com.fxstudio.app.ui.components
 
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.runtime.State
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -206,15 +211,26 @@ fun HwRoundButton(color: Color, lit: Boolean, pressed: Boolean, size: Dp, modifi
  * running, effect active, sample playing); [pressed] = touch feedback (flares fast, fades slowly).
  */
 @Composable
-fun HwPad(color: Color, lit: Boolean, pressed: Boolean, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+fun HwPad(color: Color, lit: Boolean, pressed: Boolean, modifier: Modifier = Modifier, rgbBlink: Boolean = false, content: @Composable () -> Unit) {
     val flash by animateFloatAsState(if (pressed) 1f else 0f, tween(if (pressed) 40 else 260), label = "padFlash")
     val on by animateFloatAsState(if (lit) 1f else 0f, tween(if (lit) 60 else 180), label = "padOn")
+    // [rgbBlink]: while the effect behind the pad is really running, the pad blinks red → green → blue (0.9 s per round). Only a
+    // blinking pad owns an infinite animation: idle pads cost nothing.
+    val phase: State<Float>? = if (rgbBlink) rememberInfiniteTransition(label = "padRgb").animateFloat(0f, 1f, infiniteRepeatable(tween(900, easing = LinearEasing)), label = "padRgbPhase") else null
     Box(modifier.drawWithCache {
         val r = 5.dp.toPx()
         val w = size.width; val h = size.height
         val inset = 2.6.dp.toPx()
         onDrawBehind {
-            val k = max(on, flash)
+            var color = color
+            var k = max(on, flash)
+            val ph = phase?.value
+            if (ph != null) {
+                val seg = (ph * 3f).toInt().coerceIn(0, 2)
+                val within = ph * 3f - seg
+                color = rgbBlinkColors[seg]
+                k = max(k, if (within < 0.72f) 1f else 0.3f)
+            }
             val sink = flash * 1.2.dp.toPx()
             // glow around a lit pad (stacked strokes: no blur needed)
             if (k > 0.02f) for (i in 1..3) drawRoundRect(color.copy(alpha = 0.10f * k / i), Offset(-i * 1.6f, -i * 1.6f), Size(w + i * 3.2f, h + i * 3.2f), CornerRadius(r + i * 1.6f), style = Stroke(1.6f))
@@ -231,6 +247,8 @@ fun HwPad(color: Color, lit: Boolean, pressed: Boolean, modifier: Modifier = Mod
         }
     }, contentAlignment = Alignment.Center) { content() }
 }
+
+private val rgbBlinkColors = arrayOf(Color(0xFFFF3B3B), Color(0xFF2EE58C), Color(0xFF3D8BFF))
 
 // ============================================================================================ knob
 /**

@@ -132,10 +132,7 @@ object DjColors {
     val metal = Color(0xFF15181F)
 }
 
-private enum class PadMode(val label: String) { HOT_CUE("HOT"), LOOP("LOOP"), ROLL("ROLL"), JUMP("JUMP"), FX("FX"), SAMPLER("SMPL"), PERF("PERF"), SFX("SFX") }
-
-/** Roll sizes (beats) of pads 1–7; pad 8 is REVERSE (censor) while held. */
-private val ROLL_PADS = doubleArrayOf(0.0625, 0.125, 0.25, 0.5, 1.0, 2.0, 4.0)
+private enum class PadMode(val label: String) { HOT_CUE("HOT"), LOOP("LOOP"), FX("FX"), SAMPLER("SMPL"), PERF("PERF"), SFX("SFX"), USER("MEUS") }
 
 /** BPM text of a deck and its tag: "≈" uncertain, "~" variable tempo, "M" manual. */
 private fun perfColor(f: DjPerf.Family?): Color = when (f) {
@@ -174,7 +171,6 @@ private fun bpmText(dj: DjController, d: Int, load: DeckLoad): Pair<String, Stri
 }
 
 private val LOOP_PADS = doubleArrayOf(0.25, 0.5, 1.0, 2.0, 4.0, 8.0, 16.0, 32.0)
-private val JUMP_PADS = doubleArrayOf(-16.0, -8.0, -4.0, -1.0, 1.0, 4.0, 8.0, 16.0)
 
 /** Per-frame positions of both decks, updated by the screen's frame loop (draw-phase only). */
 private class DjFrame(val tick: MutableLongState, val pos: DoubleArray)
@@ -312,6 +308,14 @@ private fun DjScreenContent(graph: AppGraph, actions: UiActions, onExit: () -> U
         )
     }
 }
+
+/**
+ * An FX pad blinks (RGB) only while its effect is REALLY running: REV / a performance effect while it runs (the "momentary" kinds), or an effect that is switched
+ * on over a deck that is playing. An effect that is on over a stopped deck stays lit but does not blink (nothing goes through it);
+ * when the effect is switched off / REV is released, the blinking ends.
+ */
+internal fun fxPadBlinking(isMomentary: Boolean, momentaryActive: Boolean, effectOn: Boolean, deckPlaying: Boolean): Boolean =
+    if (isMomentary) momentaryActive else effectOn && deckPlaying
 
 private fun deckName(d: Int) = if (d == 0) "A" else "B"
 
@@ -537,6 +541,8 @@ private fun DeckPanel(graph: AppGraph, d: Int, settings: DjDeckSettings, load: D
     val dj = graph.dj
     var mode by rememberSaveable { mutableStateOf(PadMode.HOT_CUE) }
     var shift by remember { mutableStateOf(false) }
+    // MEUS: tapping the MEUS tab again turns EDIT on (every pad then opens its list instead of firing)
+    var userEdit by remember { mutableStateOf(false) }
     val haptics = LocalHaptics.current
     val wide = LocalHwWide.current
     Column(modifier.hwPlate(10.dp, screws = true).padding(6.dp)) {
@@ -594,9 +600,11 @@ private fun DeckPanel(graph: AppGraph, d: Int, settings: DjDeckSettings, load: D
                             val src = remember { MutableInteractionSource() }
                             val pr by src.collectIsPressedAsState()
                             Box(Modifier.weight(1f).fillMaxHeight().hwKeyFace(Hw.Orange, on, pr, 3.dp)
-                                .clickable(interactionSource = src, indication = null) { mode = m },
+                                .clickable(interactionSource = src, indication = null) {
+                                    if (m == PadMode.USER && mode == PadMode.USER) userEdit = !userEdit else { mode = m; userEdit = false }
+                                },
                                 contentAlignment = Alignment.Center) {
-                                Text(m.label, color = if (on) Color.White else Hw.Silk, fontSize = 7.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false, letterSpacing = 0.sp)
+                                Text(if (m == PadMode.USER && on && userEdit) "EDIT" else m.label, color = if (on) Color.White else Hw.Silk, fontSize = 7.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false, letterSpacing = 0.sp)
                             }
                         }
                     }
@@ -605,7 +613,7 @@ private fun DeckPanel(graph: AppGraph, d: Int, settings: DjDeckSettings, load: D
                         Row(Modifier.fillMaxWidth().height(padH).padding(vertical = 1.5.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                             for (col in 0..3) {
                                 val i = row * 4 + col
-                                PerformancePad(graph, d, i, mode, shift, live, Modifier.weight(1f).fillMaxHeight())
+                                PerformancePad(graph, d, i, mode, shift, userEdit, live, Modifier.weight(1f).fillMaxHeight())
                             }
                         }
                     }
@@ -657,7 +665,7 @@ private fun PlayButton(dj: DjController, d: Int, live: State<List<DeckLive>>, mo
 }
 
 @Composable
-private fun PerformancePad(graph: AppGraph, d: Int, i: Int, mode: PadMode, shift: Boolean, live: State<List<DeckLive>>, modifier: Modifier) {
+private fun PerformancePad(graph: AppGraph, d: Int, i: Int, mode: PadMode, shift: Boolean, userEdit: Boolean, live: State<List<DeckLive>>, modifier: Modifier) {
     val dj = graph.dj
     val haptics = LocalHaptics.current
     val shiftNow by rememberUpdatedState(shift)
@@ -670,7 +678,12 @@ private fun PerformancePad(graph: AppGraph, d: Int, i: Int, mode: PadMode, shift
     val sfxIdx = d * 8 + i  // deck A = SFX pads 1–8, deck B = 9–16: the 16 pads in view at once
     val perfId = if (mode == PadMode.PERF) dj.perfPad(d, samplerPad) else -1
     var pressedPerf by remember { mutableStateOf(-1) }
-    val lit by remember(d, i, mode, samplerPad, perfId) {
+    // FX bank: the pad's effect (the user's choice or the default). MEUS bank: whatever the user put there ("" = empty).
+    djState.customPads  // subscribe: a pad edited from the menu (or restored) updates at once
+    val userSlot = i + if (shift) 8 else 0  // MEUS: SHIFT shows the second page (pads 9–16), like SMPL and PERF
+    val fxIdForLit = when (mode) { PadMode.FX -> dj.quickFxId(d, i); PadMode.USER -> dj.customPadId(d, userSlot); else -> "" }
+    val slotPerf = if (mode == PadMode.USER) dj.customPerfId(fxIdForLit) else -1
+    val lit by remember(d, i, mode, samplerPad, perfId, fxIdForLit, userSlot) {
         derivedStateOf {
             val l = live.value[d]
             when (mode) {
@@ -679,9 +692,8 @@ private fun PerformancePad(graph: AppGraph, d: Int, i: Int, mode: PadMode, shift
                     val bb = if (b > 0f) b else 120f  // the engine counts beats at 120 BPM while the tempo is unknown
                     abs((l.loopOut - l.loopIn) * bb / 60.0 - LOOP_PADS[i]) < 0.03 * LOOP_PADS[i] + 0.005
                 }
-                PadMode.ROLL -> if (i == 7) l.reverse else l.rolling
-                PadMode.JUMP -> false
-                PadMode.FX -> false
+                PadMode.FX -> fxIdForLit == DjFx.REV && l.reverse  // REV: lit while the deck really plays backwards
+                PadMode.USER -> (fxIdForLit == DjFx.REV && l.reverse) || (slotPerf >= 0 && (l.perfActive(slotPerf) || (slotPerf in 17..20 && l.tail)))
                 PadMode.SAMPLER -> (drumPoll.value.levels.getOrNull(samplerPad) ?: 0f) > 0.02f
                 PadMode.PERF -> l.perfActive(perfId) || (perfId in 17..20 && l.tail)
                 PadMode.SFX -> false
@@ -691,16 +703,23 @@ private fun PerformancePad(graph: AppGraph, d: Int, i: Int, mode: PadMode, shift
     val sfxPad = if (mode == PadMode.SFX) sfxBanks.banks.firstOrNull { it.id == sfxBanks.current }?.pads?.getOrNull(sfxIdx) else null
     val sfxItem = sfxPad?.sound?.let { graph.sounds.item(it) }
     val sfxOn = mode == PadMode.SFX && sfxLive.getOrNull(sfxIdx)?.let { it.playing || it.waiting } == true
-    val fxId = if (mode == PadMode.FX) dj.quickFxId(d, i) else ""
-    val fxOn = mode == PadMode.FX && dj.quickFxActive(d, fxId) && djState.fx.isNotEmpty()
+    val fxId = fxIdForLit
+    val isRev = fxId == DjFx.REV
+    val fxLike = mode == PadMode.FX || mode == PadMode.USER
+    val chainFx = fxLike && fxId.isNotEmpty() && !isRev && slotPerf < 0
+    val fxOn = chainFx && djState.fx.isNotEmpty() && dj.quickFxActive(d, fxId)  // djState first: always subscribed
+    // The deck is really playing audio through the effect (an effect switched on over a stopped deck is lit, but not processing).
+    val deckPlaying by remember(d) { derivedStateOf { live.value[d].playing } }
+    // RGB blink on the FX pads only while the effect is really running: a switched-on effect over a playing deck, or REV while reversing.
+    val rgbBlink = fxLike && fxPadBlinking(isRev || slotPerf >= 0, lit, fxOn, deckPlaying)
+    var pressedRev by remember { mutableStateOf(false) }
     var fxMenu by remember { mutableStateOf(false) }
     val kitPad = drumState.working?.pads?.getOrNull(samplerPad)
     val base = when (mode) {
         PadMode.HOT_CUE -> DjColors.pads[i]
         PadMode.LOOP -> DjColors.loop
-        PadMode.ROLL -> if (i == 7) Fx.Red else DjColors.pads[2]
-        PadMode.JUMP -> Fx.Violet
-        PadMode.FX -> DjColors.pads[5]
+        PadMode.FX -> if (isRev) Fx.Red else DjColors.pads[5]
+        PadMode.USER -> if (fxId.isEmpty()) Fx.TextFaint else if (isRev) Fx.Red else if (slotPerf >= 0) perfColor(DjPerf.def(slotPerf)?.family) else DjColors.pads[5]
         PadMode.SAMPLER -> if (kitPad == null) Fx.TextFaint else DjColors.pads[(samplerPad + 3) % 8]
         PadMode.PERF -> perfColor(DjPerf.def(perfId)?.family)
         PadMode.SFX -> if (sfxItem == null) Fx.TextFaint else sfxColor(sfxItem.sfx?.let { graph.sounds.item(sfxPad?.sound)?.tags?.lastOrNull() } ?: "user")
@@ -708,9 +727,8 @@ private fun PerformancePad(graph: AppGraph, d: Int, i: Int, mode: PadMode, shift
     val label = when (mode) {
         PadMode.HOT_CUE -> "${'A' + i}"
         PadMode.LOOP -> LOOP_PADS[i].let { if (it < 1) "1/${(1 / it).toInt()}" else it.toInt().toString() }
-        PadMode.ROLL -> if (i == 7) "REV" else ROLL_PADS[i].let { if (it < 1) "1/${(1 / it).toInt()}" else it.toInt().toString() }
-        PadMode.JUMP -> JUMP_PADS[i].let { (if (it < 0) "◀" else "▶") + abs(it).toInt() }
         PadMode.FX -> dj.quickFxLabel(fxId)
+        PadMode.USER -> if (fxId.isEmpty()) "+" else if (isRev) "REV" else if (slotPerf >= 0) DjPerf.def(slotPerf)?.short ?: "—" else dj.quickFxLabel(fxId)
         PadMode.SAMPLER -> kitPad?.let { graph.drums.displayName(it).take(7).uppercase() } ?: "—"
         PadMode.PERF -> DjPerf.def(perfId)?.short ?: "—"
         PadMode.SFX -> sfxItem?.name?.uppercase()?.take(9) ?: "—"
@@ -722,33 +740,64 @@ private fun PerformancePad(graph: AppGraph, d: Int, i: Int, mode: PadMode, shift
             when (mode) {
                 PadMode.HOT_CUE -> if (shiftNow) dj.deleteHotCue(d, i) else dj.hotCue(d, i)
                 PadMode.LOOP -> if (dj.fresh(d).loopActive && lit) dj.loopExit(d) else dj.autoLoop(d, LOOP_PADS[i])
-                PadMode.ROLL -> if (i == 7) dj.reverse(d, true) else dj.rollStart(d, ROLL_PADS[i])
-                PadMode.JUMP -> dj.beatJump(d, JUMP_PADS[i])
-                PadMode.FX -> if (shiftNow) fxMenu = true else dj.quickFx(d, fxId)  // SHIFT + pad: choose the effect
+                PadMode.FX -> if (shiftNow) fxMenu = true  // SHIFT + pad: choose the effect
+                    else if (isRev) { pressedRev = true; dj.reverse(d, true) }  // REV: the deck plays backwards while the pad is held
+                    else dj.quickFx(d, fxId)
                 PadMode.SAMPLER -> if (kitPad != null) graph.drums.trigger(samplerPad, 1f)
                 PadMode.PERF -> { pressedPerf = perfId; dj.perfDown(d, perfId) }
+                // MEUS: an empty pad (or any pad while EDIT is on) opens the list; otherwise it does what its effect does in its own bank
+                PadMode.USER -> if (userEdit || fxId.isEmpty()) fxMenu = true
+                    else if (isRev) { pressedRev = true; dj.reverse(d, true) }
+                    else if (slotPerf >= 0) { pressedPerf = slotPerf; dj.perfDown(d, slotPerf) }
+                    else dj.quickFx(d, fxId)
                 PadMode.SFX -> if (shiftNow) graph.sfx.stopAll() else graph.sfx.trigger(sfxIdx)  // SHIFT + SFX pad = STOP ALL
             }
         },
         onUp = {  // momentary modes end on release (always, even if the finger slid off)
             when (mode) {
-                PadMode.ROLL -> if (i == 7) dj.reverse(d, false) else dj.rollEnd(d)
+                PadMode.FX -> if (pressedRev) { pressedRev = false; dj.reverse(d, false) }  // always released, even if the finger slid off
                 PadMode.SAMPLER -> if (kitPad != null) graph.drums.release(samplerPad)
                 PadMode.PERF -> if (pressedPerf >= 0) { dj.perfUp(d, pressedPerf); pressedPerf = -1 }
+                PadMode.USER -> {
+                    if (pressedRev) { pressedRev = false; dj.reverse(d, false) }
+                    if (pressedPerf >= 0) { dj.perfUp(d, pressedPerf); pressedPerf = -1 }
+                }
                 PadMode.SFX -> graph.sfx.release(sfxIdx)
                 else -> {}
             }
         },
         modifier = modifier.testTag("dj_pad_${d}_$i"),
     ) { pressed ->
-      HwPad(base, on, pressed, Modifier.fillMaxSize()) {
-        Text(label, color = if (on || pressed) Color.Black else Color.White.copy(alpha = 0.92f), fontSize = if (mode == PadMode.SAMPLER || mode == PadMode.FX || mode == PadMode.PERF || mode == PadMode.SFX) 7.5.sp else 10.sp,
+      HwPad(base, on, pressed, Modifier.fillMaxSize(), rgbBlink = rgbBlink) {
+        Text(label, color = if (on || pressed) Color.Black else Color.White.copy(alpha = 0.92f), fontSize = if (mode == PadMode.SAMPLER || mode == PadMode.FX || mode == PadMode.PERF || mode == PadMode.SFX || mode == PadMode.USER) 7.5.sp else 10.sp,
             fontWeight = FontWeight.Bold, maxLines = 1)
       }
+        if (mode == PadMode.USER) {
+            androidx.compose.material3.DropdownMenu(fxMenu, onDismissRequest = { fxMenu = false }, modifier = Modifier.testTag("dj_user_menu_${d}_$i")) {
+                Text("MEUS · PAD ${userSlot + 1} · DECK ${if (d == 0) "A" else "B"}", color = Fx.TextDim, fontSize = 10.sp, modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
+                androidx.compose.material3.DropdownMenuItem({ Text("Deixar vazio" + if (fxId.isEmpty()) "  ✓" else "") }, onClick = { fxMenu = false; dj.setCustomPad(d, userSlot, "") },
+                    modifier = Modifier.testTag("dj_user_menu_empty"))
+                androidx.compose.material3.DropdownMenuItem({ Text("Esvaziar os 16 pads deste deck") }, onClick = { fxMenu = false; dj.clearCustomPads(d) })
+                androidx.compose.material3.DropdownMenuItem({ Text("REV · Reverse (segure o pad)" + if (isRev) "  ✓" else "") },
+                    onClick = { fxMenu = false; dj.setCustomPad(d, userSlot, DjFx.REV) }, modifier = Modifier.testTag("dj_user_menu_rev"))
+                Text("PERFORMANCE", color = Fx.TextDim, fontSize = 10.sp, modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
+                DjPerf.ALL.forEach { pd ->
+                    val entry = DjController.PERF_PREFIX + pd.id
+                    androidx.compose.material3.DropdownMenuItem({ Text(pd.name + if (entry == fxId) "  ✓" else "") }, onClick = { fxMenu = false; dj.setCustomPad(d, userSlot, entry) })
+                }
+                Text("EFEITOS", color = Fx.TextDim, fontSize = 10.sp, modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
+                dj.fxCatalog?.ordered.orEmpty().forEach { def ->
+                    androidx.compose.material3.DropdownMenuItem({ Text(def.name + if (def.id == fxId) "  ✓" else "") }, onClick = { fxMenu = false; dj.setCustomPad(d, userSlot, def.id) },
+                        modifier = Modifier.testTag("dj_user_menu_fx_${def.id}"))
+                }
+            }
+        }
         if (mode == PadMode.FX) {
             androidx.compose.material3.DropdownMenu(fxMenu, onDismissRequest = { fxMenu = false }, modifier = Modifier.testTag("dj_fx_menu_${d}_$i")) {
                 Text("FX PAD ${i + 1} · DECK ${if (d == 0) "A" else "B"}", color = Fx.TextDim, fontSize = 10.sp, modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
                 androidx.compose.material3.DropdownMenuItem({ Text("Restaurar os 8 padrões deste deck") }, onClick = { fxMenu = false; dj.resetQuickFx(d) })
+                androidx.compose.material3.DropdownMenuItem({ Text("REV · Reverse (segure o pad)" + if (isRev) "  ✓" else "") },
+                    onClick = { fxMenu = false; dj.setQuickFx(d, i, DjFx.REV) }, modifier = Modifier.testTag("dj_fx_menu_rev"))
                 dj.fxCatalog?.ordered.orEmpty().forEach { def ->
                     androidx.compose.material3.DropdownMenuItem({ Text(def.name + if (def.id == fxId) "  ✓" else "") },
                         onClick = { fxMenu = false; dj.setQuickFx(d, i, def.id) })

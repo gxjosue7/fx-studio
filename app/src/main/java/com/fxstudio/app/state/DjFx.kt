@@ -21,10 +21,16 @@ object DjFx {
         "lofi", "tape_stop", "reverse_delay", "reverse_reverb", "freeze", "tremolo", "vinyl",
     )
 
-    /** FX pads of each deck (id to short label). */
+    /**
+     * Special FX pad id: REVERSE (the old ROLL pad 8, moved here when the ROLL bank was removed). It is not a chain effect: held, the
+     * deck plays backwards while the track keeps running underneath (slip); released, it lands where the music would be.
+     */
+    const val REV = "rev"
+
+    /** FX pads of each deck (id to short label). The 8th pad is REV (it replaced BRAKE, which stays on the PERF pads and in the pad menu). */
     val QUICK = listOf(
         "drum_delay" to "ECHO", "hall_reverb" to "REVERB", "flanger" to "FLANGER", "phaser" to "PHASER",
-        "filter_sweep" to "SWEEP", "beat_repeat" to "REPEAT", "bitcrusher" to "CRUSH", "tape_stop" to "BRAKE",
+        "filter_sweep" to "SWEEP", "beat_repeat" to "REPEAT", "bitcrusher" to "CRUSH", REV to "REV",
     )
 
     /** Effects that read the tempo themselves (Effect::setTempo): their own division parameter is used. */

@@ -35,6 +35,8 @@ import java.io.File
 import java.nio.file.Files
 
 class FakeStudioBridge : StudioBridge {
+    var sfxMasterDb = Float.NaN
+    override fun sfxMaster(db: Float) { sfxMasterDb = db }
     val renders = mutableListOf<List<Any>>()
     val loopSets = mutableListOf<Triple<Int, Int, Float>>()  // slot, frames, beats
     val loopPlays = mutableListOf<Pair<Int, Int>>()

@@ -88,10 +88,9 @@ Na primeira vez que uma faixa é carregada, o app analisa o áudio decodificado 
 |---|---|
 | **PLAY / CUE** | no toque (sem atraso de "tap"); CUE estilo CDJ (parado: marca e toca enquanto segura; tocando: volta e pausa). |
 | **Pads — HOT** | A–H: vazio grava (na grade com Q), gravado salta e toca; **SHIFT + pad** apaga. |
-| **Pads — LOOP** | 1/4 a 32 tempos; tocar o loop ativo sai dele. IN / OUT / 4 BEAT / EXIT à esquerda. |
-| **Pads — ROLL** | 1/16 a 4 tempos **enquanto segura**: o trecho repete e a música segue por baixo (slip); ao soltar volta onde estaria. Pad 8 = **REV**: toca ao contrário enquanto segura e volta onde estaria (censor). |
-| **Pads — JUMP** | −16 a +16 tempos (fase preservada). BEAT JUMP ◀ ▶: ±4 (SHIFT: ±1). |
-| **Pads — FX** | ECHO, REVERB, FLANGER, PHASER, SWEEP, REPEAT, CRUSH, BRAKE (liga/desliga no deck; usa os 2 slots). |
+| **Pads — LOOP** | 1/4 a 32 tempos; tocar o loop ativo sai dele. IN / OUT / 4 BEAT / EXIT à esquerda. BEAT JUMP ◀ ▶: ±4 (SHIFT: ±1). |
+| **Pads — FX** | 8 pads por deck (SHIFT + pad escolhe o efeito de cada um): ECHO, REVERB, FLANGER, PHASER, SWEEP, REPEAT, CRUSH e **REV** (liga/desliga no deck; usa os 2 slots). **REV** (pad 8, veio do antigo banco ROLL) toca ao contrário **enquanto segura** e volta onde a música estaria (censor); é a mesma implementação de antes. O pad **pisca em RGB (vermelho → verde → azul) só enquanto o efeito está realmente rodando**: efeito ligado com o deck tocando, ou REV enquanto reverte; ligado com o deck parado fica aceso sem piscar; ao desligar/soltar, para. |
+| **Pads — MEUS** | banco livre, **vazio por padrão**, **por deck**, em **2 páginas de 8** (**SHIFT** = pads 9–16, como no SMPL/PERF). Toque num pad vazio abre a lista: **REV**, os 28 efeitos de **PERFORMANCE** e os 74 **efeitos** (ou "Deixar vazio" / "Esvaziar os 16 pads"). Para trocar um pad já preenchido, **toque de novo na aba MEUS** (vira **EDIT**): nesse modo qualquer pad abre a lista em vez de disparar. Fora do EDIT, cada pad faz o que o efeito faz no banco de origem (efeito = liga/desliga, REV e performance = segurar). Salvo em `dj.json` (`customPads`). |
 | **Pads — SMPL** | sampler: pads 1–8 do kit (SHIFT: 9–16). |
 | **Jog** | prato = scratch (1 volta = 1,8 s, disco de 33⅓); borda = pitch bend tocando, avanço curto parado. Scratch rápido com leitura anti-aliasing (−16,7 dB de aliasing a 3×). |
 | **Tempo fader** | ±8 / 16 / 50 %; para baixo = mais rápido; duplo toque zera. Com **KEY** desligado, o tom acompanha a velocidade (pitch de vinil). |
@@ -231,6 +230,12 @@ Redesign **visual** do DJ Mode (a lógica e o motor de áudio não mudaram): a t
 ### Desktop (1.7.0, fase 2)
 
 O desktop usa a **mesma** tela do celular, escalada: abaixo de 1000 dp de largura nada muda; acima, o controlador inteiro é ampliado por densidade (`hwScale` em `DjScreen.kt`: `min(largura/880 dp, altura/420 dp)`, máx. 2,6×), então jog, knobs, faders, pads e textos mantêm as proporções e a controladora aparece inteira, sem rolagem, de 1100×640 até 4K/ultrawide. A altura que sobra (janelas são mais altas que celulares) centraliza o jog entre a forma de onda e os pads. Em janela grande (`LocalHwWide`) entra o acabamento extra: plaquetas **DECK A/B**, **MIXER**/**CH A**/**CH B**, **TEMPO**, **escala em dB** entre os VUs do master, knobs maiores. O cabeçalho do app (abas DJ · BIBLIOTECA · ESTÚDIO) também é uma placa com teclas de LED laranja. Instalador/portátil pelo workflow do Windows (`desktop-v1.7.0`).
+
+### 1.7.1: bancos de pads, pisca RGB e volume
+
+- **Bancos de pads por deck:** HOT · LOOP · FX · SMPL · PERF · SFX · **MEUS**. Os bancos **ROLL** e **JUMP** foram removidos (o BEAT JUMP ◀ ▶ e a função de roll no motor/MIDI continuam); o **REV** do ROLL foi para o banco **FX** (pad 8, mesma implementação) e o banco **MEUS** é livre (2 páginas de 8 por deck) para colocar qualquer efeito (ver tabela do deck).
+- **FX pads piscam em RGB** só quando o efeito está realmente rodando (regra em `fxPadBlinking`). Corrigido junto um defeito antigo: o pad FX só se atualizava quando outro estado mudava (por MIDI ou ao ligar de outro lugar ficava apagado até o próximo toque).
+- **Volume dos sons de PERF e SFX** (medido em `perf: levels` e no teste do catálogo SFX; música de referência a −11 dBFS RMS): os **74 Sound FX** tinham todos pico de −1 dBFS, mas o nível percebido (RMS dos trechos que soam) ia de **−25,5 a −2 dB**; os transientes (clique de gatilho, recarga, chicotes, risers) ficavam 10–15 dB abaixo das sirenes. Agora `SfxFactory::matchLoudness` leva os baixos até −13 dB RMS (no máximo +18 dB) com um **limitador look-ahead suave** (pico de −1 dBFS preservado, sem clipping nem distorção; os já fortes não mudam): o mais baixo passou a −16,6 dB. O **nível padrão do banco SFX** era −3 dB e passou a **0 dB** (arquivos antigos com −3 migram uma vez; valores escolhidos pelo usuário ficam). Nos **PERF**: o **Noise Sweep** somava só ~1 dB no ápice (agora +4 dB acima da música), o **Vinyl Noise** estava a −48 dB (agora ~−36 dB, chiado + estalos mais fortes) e as caudas de **Echo/Delay/Spiral/Reverb Out** começavam 4–5 dB abaixo do som seco (agora no nível dele). O limitador do master segue protegendo a soma.
 
 ### Comportamento corrigido junto (1.7.0)
 

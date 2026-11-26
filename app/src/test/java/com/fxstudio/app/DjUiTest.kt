@@ -12,6 +12,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
@@ -396,20 +397,17 @@ class DjUiTest {
         engineRunning()
         render(g)
         loadBoth(g)
-        padMode(0, "ROLL")
+        // REV lives on the 8th FX pad (the ROLL bank is gone): the deck plays backwards while the pad is held
+        padMode(0, "FX")
         bridge.commands.clear()
-        compose.onNodeWithTag("dj_pad_0_2").performTouchInput { down(center) }
-        assertTrue(bridge.decks[0].rolling)
-        compose.onNodeWithTag("dj_pad_0_2").performTouchInput { up() }
-        assertFalse("roll ends on release", bridge.decks[0].rolling)
-        assertEquals(0.25, bridge.commands.first { it.second == DjCmd.ROLL_START }.third, 0.0)
         compose.onNodeWithTag("dj_pad_0_7").performTouchInput { down(center) }
         assertTrue(bridge.decks[0].reverse)
         compose.onNodeWithTag("dj_pad_0_7").performTouchInput { up() }
+        assertFalse("REV ends on release", bridge.decks[0].reverse)
+        // a finger sliding off the pad still ends the reverse
+        compose.onNodeWithTag("dj_pad_0_7").performTouchInput { down(center); moveBy(androidx.compose.ui.geometry.Offset(400f, 300f)); up() }
         assertFalse(bridge.decks[0].reverse)
-        // a finger sliding off the pad still ends the roll
-        compose.onNodeWithTag("dj_pad_0_3").performTouchInput { down(center); moveBy(androidx.compose.ui.geometry.Offset(400f, 300f)); up() }
-        assertFalse(bridge.decks[0].rolling)
+        assertTrue("no ROLL bank any more", compose.onAllNodesWithText("ROLL").fetchSemanticsNodes().isEmpty())
         padMode(1, "FX")
         compose.onNodeWithTag("dj_pad_1_2").performTouchInput { down(center); up() }  // FLANGER
         assertTrue(g.dj.quickFxActive(1, "flanger"))
@@ -441,6 +439,47 @@ class DjUiTest {
         compose.onNodeWithTag("dj_pad_0_0").performTouchInput { down(center); up() }
         assertEquals(0, bridge.commands.count { it.second == DjCmd.HOT_DELETE })
         assertEquals(1, bridge.commands.count { it.second == DjCmd.HOT_SET || it.second == DjCmd.HOT_JUMP })
+    }
+
+    /** The free bank (MEUS): an empty pad opens the list, then the pad does what its effect does; 2 pages (SHIFT); EDIT; each deck has its own. */
+    @Test fun freeBankLetsEachDeckHoldAnyEffectOnTwoPages() {
+        val g = graph(tracks)
+        engineRunning()
+        render(g)
+        loadBoth(g)
+        padMode(0, "MEUS")
+        assertEquals("", g.dj.customPadId(0, 0))
+        // an empty pad: a tap opens the list (nothing to trigger yet); choose REV
+        compose.onNodeWithTag("dj_pad_0_0").performTouchInput { down(center); up() }
+        compose.onNodeWithTag("dj_user_menu_rev").performClick()
+        compose.waitForIdle()
+        assertEquals(com.fxstudio.app.state.DjFx.REV, g.dj.customPadId(0, 0))
+        assertEquals("deck B is untouched", "", g.dj.customPadId(1, 0))
+        // REV behaves exactly like the old ROLL REV pad: held = reverse, released = back
+        compose.onNodeWithTag("dj_pad_0_0").performTouchInput { down(center) }
+        assertTrue(bridge.decks[0].reverse)
+        compose.onNodeWithTag("dj_pad_0_0").performTouchInput { up() }
+        assertFalse(bridge.decks[0].reverse)
+        // SHIFT (latch) shows the second page of 8: empty pads, assigned from their own list
+        compose.onNodeWithTag("dj_shift_0").performClick()
+        compose.onNodeWithTag("dj_pad_0_1").performTouchInput { down(center); up() }
+        compose.onNodeWithTag("dj_user_menu_fx_flanger").performScrollTo().performClick()
+        compose.waitForIdle()
+        assertEquals("flanger", g.dj.customPadId(0, 9))
+        assertEquals("the first page keeps its pad 2 empty", "", g.dj.customPadId(0, 1))
+        compose.onNodeWithTag("dj_pad_0_1").performTouchInput { down(center); up() }  // an assigned effect: fires (no list)
+        assertTrue(g.dj.quickFxActive(0, "flanger"))
+        compose.onNodeWithTag("dj_pad_0_1").performTouchInput { down(center); up() }
+        assertFalse(g.dj.quickFxActive(0, "flanger"))
+        compose.onNodeWithTag("dj_shift_0").performClick()  // latch off: back to the first page
+        // EDIT: tap the MEUS tab again, then even an assigned pad opens its list instead of firing
+        padMode(0, "MEUS")
+        compose.onAllNodesWithText("EDIT", useUnmergedTree = true)[0].assertExists()
+        compose.onNodeWithTag("dj_pad_0_0").performTouchInput { down(center); up() }
+        assertFalse("EDIT: REV did not fire", bridge.decks[0].reverse)
+        compose.onNodeWithTag("dj_user_menu_empty").performClick()
+        compose.waitForIdle()
+        assertEquals("", g.dj.customPadId(0, 0))
     }
 
     @Test fun samplerPadsNeverFireWithoutATouch() {

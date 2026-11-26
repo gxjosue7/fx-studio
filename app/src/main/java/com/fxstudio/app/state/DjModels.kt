@@ -106,6 +106,13 @@ data class DjState(
     val perfLatch: Boolean = false,
     /** Effects on the 8 FX pads of each deck (effect ids); empty / missing = the defaults of [DjFx.QUICK]. */
     val quickFx: List<List<String>> = emptyList(),
+    /** 0 = saved before REV took the 8th FX pad (1.7.1): a saved 8th pad that is still the old default (tape_stop) becomes REV once. */
+    val quickFxVersion: Int = 0,
+    /**
+     * The free bank (MEUS): 16 pads per deck (two pages of 8, SHIFT = the second), empty by default, each one holding whatever the user picked: a chain effect id,
+     * [DjFx.REV], or "perf:<id>" ([DjPerf] performance effect). "" / missing = empty pad.
+     */
+    val customPads: List<List<String>> = emptyList(),
 )
 
 @Serializable

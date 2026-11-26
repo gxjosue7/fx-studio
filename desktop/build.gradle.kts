@@ -7,7 +7,7 @@ plugins {
     id("org.jetbrains.compose") version "1.9.3"
 }
 
-val appVersion = "1.7.0"
+val appVersion = "1.7.1"
 val shared = "../app/src/main/java/com/fxstudio/app"
 
 kotlin {

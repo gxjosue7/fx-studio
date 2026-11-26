@@ -36,6 +36,81 @@ void normalize(std::vector<float>& v, float peak = 0.891f) {
     for (float& x : v) { if (!std::isfinite(x)) x = 0.0f; m = std::max(m, std::fabs(x)); }
     if (m > 1e-6f) for (float& x : v) x *= peak / m;
 }
+// RMS (dBFS) of the part of a sound that is actually sounding: 50 ms windows within 30 dB of the loudest one. This is what the ear
+// compares with a mastered track; every sound used to be peak-normalised to -1 dBFS, which left the transient ones (clicks, whips,
+// mechanics, risers: crest factor of 20+ dB) 10-15 dB quieter than the sirens.
+float activeRmsDb(const std::vector<float>& v, float sr) {
+    const int n = (int)v.size() / 2;
+    const int w = std::max(1, (int)(0.05f * sr));
+    std::vector<double> e;
+    double mx = 0.0;
+    for (int s0 = 0; s0 + w <= n; s0 += w) {
+        double acc = 0.0;
+        for (int k = s0; k < s0 + w; ++k) { const double a = v[(size_t)k * 2], b = v[(size_t)k * 2 + 1]; acc += 0.5 * (a * a + b * b); }
+        e.push_back(acc / w);
+        mx = std::max(mx, e.back());
+    }
+    double sum = 0.0; int cnt = 0;
+    for (double x : e) if (x > mx * 1e-3) { sum += x; ++cnt; }
+    return cnt ? (float)(10.0 * std::log10(sum / cnt + 1e-12)) : -120.0f;
+}
+
+// Look-ahead peak limiter (offline, so no latency): the gain curve is the sliding minimum of the required gain over +-W samples,
+// smoothed by a moving average of the same width. That keeps every peak at or under [ceiling] (the average of a minimum-filtered
+// curve cannot be above the requirement at any sample inside the window) while the gain moves smoothly over ~4 ms: no clipping and
+// no hard-clip distortion.
+void limitLookahead(std::vector<float>& v, float sr, float ceiling) {
+    const int n = (int)v.size() / 2;
+    if (n < 4) return;
+    const int W = std::max(1, (int)(0.004f * sr));
+    std::vector<float> req((size_t)n), mn((size_t)n);
+    for (int i = 0; i < n; ++i) {
+        const float a = std::max(std::fabs(v[(size_t)i * 2]), std::fabs(v[(size_t)i * 2 + 1]));
+        req[(size_t)i] = a > ceiling ? ceiling / a : 1.0f;
+    }
+    std::vector<int> dq((size_t)n);  // monotonic deque of indices (ascending req)
+    int head = 0, tail = 0;
+    int next = 0;
+    for (int i = 0; i < n; ++i) {
+        const int hi = std::min(n - 1, i + W);
+        while (next <= hi) {
+            while (tail > head && req[(size_t)dq[(size_t)tail - 1]] >= req[(size_t)next]) --tail;
+            dq[(size_t)tail++] = next++;
+        }
+        while (dq[(size_t)head] < i - W) ++head;
+        mn[(size_t)i] = req[(size_t)dq[(size_t)head]];
+    }
+    // moving average of width 2W+1 (edges: the window is clipped and renormalised)
+    std::vector<double> pre((size_t)n + 1, 0.0);
+    for (int i = 0; i < n; ++i) pre[(size_t)i + 1] = pre[(size_t)i] + mn[(size_t)i];
+    for (int i = 0; i < n; ++i) {
+        const int lo = std::max(0, i - W), hi = std::min(n - 1, i + W);
+        const float g = (float)((pre[(size_t)hi + 1] - pre[(size_t)lo]) / (double)(hi - lo + 1));
+        v[(size_t)i * 2] *= g;
+        v[(size_t)i * 2 + 1] *= g;
+    }
+}
+
+// Loudness match: raises quiet (transient) sounds towards [targetDb] active RMS with a peak ceiling at -1 dBFS (0.891), by at most
+// [maxBoostDb]. Sounds that are already loud (sirens, alarm, whistles) are left as they were. Iterates because the limiter takes
+// back part of the boost on sounds with big peaks.
+void matchLoudness(std::vector<float>& v, float sr, float targetDb = -13.0f, float maxBoostDb = 18.0f, float ceiling = 0.891f) {
+    const float base = activeRmsDb(v, sr);
+    if (!(base < targetDb)) return;
+    const std::vector<float> src = v;
+    float boost = std::min(maxBoostDb, targetDb - base);
+    for (int it = 0; it < 6; ++it) {
+        v = src;
+        const float g = std::pow(10.0f, boost / 20.0f);
+        for (float& x : v) x *= g;
+        limitLookahead(v, sr, ceiling);
+        const float got = activeRmsDb(v, sr);
+        if (got >= targetDb - 0.5f || boost >= maxBoostDb - 1e-3f) break;
+        boost = std::min(maxBoostDb, boost + (targetDb - got));
+    }
+    normalize(v, ceiling);  // peak back exactly at the ceiling (the limiter leaves it a hair under)
+}
+
 void fades(std::vector<float>& v, float sr, float inMs, float outMs) {
     const int n = (int)v.size() / 2;
     const int a = std::min(n / 2, (int)(inMs * 0.001f * sr)), b = std::min(n / 2, (int)(outMs * 0.001f * sr));
@@ -489,6 +564,7 @@ int renderSfx(const char* id, float sr, std::vector<float>& out, float& beats) {
     if (rc.info.beats <= 0) fades(out, sr, 0.3f, 25.0f);
     else fades(out, sr, 0.3f, 3.0f);
     normalize(out);
+    matchLoudness(out, sr);
     beats = rc.info.beats;
     return (int)out.size() / 2;
 }

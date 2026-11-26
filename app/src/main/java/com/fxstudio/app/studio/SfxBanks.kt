@@ -33,7 +33,11 @@ data class SfxPadConf(
 data class SfxBank(val id: String, val name: String, val pads: List<SfxPadConf> = List(16) { SfxPadConf() }, val factory: Boolean = false)
 
 @Serializable
-data class SfxBankState(val banks: List<SfxBank> = SfxFactoryBanks.all, val current: String = SfxFactoryBanks.all.first().id, val masterDb: Float = -3f)
+data class SfxBankState(val banks: List<SfxBank> = SfxFactoryBanks.all, val current: String = SfxFactoryBanks.all.first().id,
+    /** Level of the whole SFX bus. Default 0 dB (it was -3 dB, which left the Sound FX under the music). */
+    val masterDb: Float = 0f,
+    /** False in files written before the level rework (1.7.1): their -3 dB default is moved to 0 dB once. */
+    val levelsMigrated: Boolean = false)
 
 object SfxModes {
     val MODES = listOf("ONE SHOT", "HOLD", "TOGGLE", "LOOP")
@@ -108,7 +112,9 @@ class SfxController(
         // factory banks missing from an older file come back; pads always 16
         val banks = (s.banks + SfxFactoryBanks.all.filter { f -> s.banks.none { it.id == f.id } })
             .map { b -> b.copy(pads = (b.pads + List(16) { SfxPadConf() }).take(16)) }
-        return s.copy(banks = banks, current = if (banks.any { it.id == s.current }) s.current else banks.first().id)
+        // 1.7.1 level rework: the old default master (-3 dB) becomes 0 dB once; any other value the user chose is kept
+        val master = if (!s.levelsMigrated && s.masterDb == -3f) 0f else s.masterDb
+        return s.copy(banks = banks, current = if (banks.any { it.id == s.current }) s.current else banks.first().id, masterDb = master, levelsMigrated = true)
     }
 
     val bank: SfxBank get() = _state.value.banks.first { it.id == _state.value.current }

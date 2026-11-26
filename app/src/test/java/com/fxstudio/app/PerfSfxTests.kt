@@ -173,6 +173,26 @@ class PerfSfxTests {
         assertNull(sounds.item("sfx_nope"))
     }
 
+    /** The SFX bus used to default to -3 dB (Sound FX sat under the music): it is 0 dB now; the old default moves once, other values stay. */
+    @Test fun sfxMasterLevelDefaultIsZeroAndTheOldDefaultMigrates() = runTest {
+        val sounds = SoundLibrary(studio, SoundStoreState(), {}, File(dir, "u2"), NoPreview(), this, StandardTestDispatcher(testScheduler),
+            sfxCatalog = SfxEntry.parse(studio.sfxCatalogText))
+        assertEquals("fresh install", 0f, SfxBankState().masterDb, 0f)
+        // a file written by 1.7.0 or older: no levelsMigrated flag, the old default -3
+        val old = SfxController.decode("""{"current":"funk_150","masterDb":-3.0}""")
+        assertFalse(old.levelsMigrated)
+        val migrated = SfxController(studio, sounds, old, {}, this)
+        assertEquals(0f, migrated.state.value.masterDb, 0f)
+        assertTrue(migrated.state.value.levelsMigrated)
+        migrated.pushAll()
+        assertEquals("the controller pushes the new level to the engine", 0f, studio.sfxMasterDb, 0f)
+        // a level the user chose is kept
+        assertEquals(-6f, SfxController(studio, sounds, SfxController.decode("""{"masterDb":-6.0}"""), {}, this).state.value.masterDb, 0f)
+        // after the migration a deliberate -3 dB sticks
+        val again = SfxController(studio, sounds, SfxController.decode("""{"masterDb":-3.0,"levelsMigrated":true}"""), {}, this)
+        assertEquals(-3f, again.state.value.masterDb, 0f)
+    }
+
     @Test fun midiPerfAndSfxPads() = runTest {
         val dj = dj()
         dj.load(1, track.id); advanceUntilIdle()

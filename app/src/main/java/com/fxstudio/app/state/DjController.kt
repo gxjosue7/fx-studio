@@ -107,8 +107,10 @@ class DjController(
         val valid = s.collections.map { it.id }.toHashSet() + s.folders
         val library = if (s.library.none { it.collection != null && it.collection != "" && it.collection !in valid }) s.library
             else s.library.map { e -> if (e.collection != null && e.collection != "" && e.collection !in valid) e.copy(collection = null) else e }
+        val quick = if (s.quickFxVersion >= 1) s.quickFx
+            else s.quickFx.map { l -> l.mapIndexed { i, id -> if (i == 7 && id == "tape_stop") DjFx.REV else id } }
         return s.copy(library = library, decks = decks, loaded = loaded, marks = marks, crossfaderCurve = s.crossfaderCurve.coerceIn(0, 2), fx = fx,
-            syncMaster = s.syncMaster.coerceIn(0, 1))
+            syncMaster = s.syncMaster.coerceIn(0, 1), quickFx = quick, quickFxVersion = 1)
     }
 
     private fun edit(f: (DjState) -> DjState) {
@@ -626,6 +628,7 @@ class DjController(
 
     /** FX pad: toggles an effect on a deck (uses a free slot, else replaces the second one). */
     fun quickFx(d: Int, id: String) {
+        if (id == DjFx.REV) return  // REV is momentary (reverse(d, on)), not a switch on an effect slot
         if (fxCatalog?.def(id) == null || d !in 0 until DECKS) return
         val slots = (0 until DjFx.SLOTS).map { fxSlot(d, it) }
         val on = slots.indexOfFirst { it.effectId == id && it.enabled }
@@ -670,14 +673,14 @@ class DjController(
 
     /** Effect id on FX pad [i] of deck [d] (the user's choice, else the default list). */
     fun quickFxId(d: Int, i: Int): String =
-        _state.value.quickFx.getOrNull(d)?.getOrNull(i)?.takeIf { fxCatalog?.def(it) != null } ?: DjFx.QUICK[i.coerceIn(0, DjFx.QUICK.size - 1)].first
+        _state.value.quickFx.getOrNull(d)?.getOrNull(i)?.takeIf { it == DjFx.REV || fxCatalog?.def(it) != null } ?: DjFx.QUICK[i.coerceIn(0, DjFx.QUICK.size - 1)].first
 
     /** Short pad label of an effect (the default label for the default effects, else its name). */
     fun quickFxLabel(id: String): String = DjFx.QUICK.firstOrNull { it.first == id }?.second ?: (fxCatalog?.def(id)?.name ?: id).uppercase().take(8)
 
     /** Puts effect [id] on FX pad [i] of deck [d] (each deck has its own 8 pads). */
     fun setQuickFx(d: Int, i: Int, id: String) {
-        if (d !in 0 until DECKS || i !in DjFx.QUICK.indices || fxCatalog?.def(id) == null) return
+        if (d !in 0 until DECKS || i !in DjFx.QUICK.indices || (id != DjFx.REV && fxCatalog?.def(id) == null)) return
         val old = quickFxId(d, i)
         if (old != id && quickFxActive(d, old)) quickFx(d, old)  // the effect leaving the pad is switched off
         edit { s ->
@@ -688,6 +691,32 @@ class DjController(
 
     /** Back to the default 8 effects on a deck's FX pads. */
     fun resetQuickFx(d: Int) = edit { s -> s.copy(quickFx = s.quickFx.mapIndexed { k, l -> if (k == d) emptyList() else l }) }
+
+    // ---- the free bank (MEUS): any effect on any of the 8 pads of each deck
+    /** What pad [i] of deck [d] holds: a chain effect id, [DjFx.REV], "perf:<id>", or "" when it is empty. */
+    fun customPadId(d: Int, i: Int): String = _state.value.customPads.getOrNull(d)?.getOrNull(i) ?: ""
+
+    /** The performance effect id of a "perf:<id>" pad entry, or -1. */
+    fun customPerfId(entry: String): Int = if (entry.startsWith(PERF_PREFIX)) entry.removePrefix(PERF_PREFIX).toIntOrNull()?.takeIf { DjPerf.def(it) != null } ?: -1 else -1
+
+    fun setCustomPad(d: Int, i: Int, entry: String) {
+        if (d !in 0 until DECKS || i !in 0 until DjController.CUSTOM_PADS) return
+        val valid = entry.isEmpty() || entry == DjFx.REV || customPerfId(entry) >= 0 || fxCatalog?.def(entry) != null
+        if (!valid) return
+        val old = customPadId(d, i)
+        // the effect leaving the pad is switched off (unless another pad of the deck still holds it)
+        if (old != entry && old.isNotEmpty() && fxCatalog?.def(old) != null && quickFxActive(d, old) &&
+            (0 until CUSTOM_PADS).none { it != i && customPadId(d, it) == old } && (0 until 8).none { quickFxId(d, it) == old }) quickFx(d, old)
+        edit { s ->
+            val all = List(DECKS) { k -> List(CUSTOM_PADS) { j -> s.customPads.getOrNull(k)?.getOrNull(j) ?: "" } }
+            s.copy(customPads = all.mapIndexed { k, l -> if (k == d) l.mapIndexed { j, x -> if (j == i) entry else x } else l })
+        }
+    }
+
+    fun clearCustomPads(d: Int) {
+        if (d !in 0 until DECKS) return
+        for (i in 0 until CUSTOM_PADS) setCustomPad(d, i, "")
+    }
 
     fun quickFxActive(d: Int, id: String): Boolean = (0 until DjFx.SLOTS).any { fxSlot(d, it).let { s -> s.effectId == id && s.enabled } }
 
@@ -1273,6 +1302,9 @@ class DjController(
     }
 
     companion object {
+        const val PERF_PREFIX = "perf:"
+        /** Pads of the free bank (MEUS) per deck: two pages of 8 (SHIFT = the second page). */
+        const val CUSTOM_PADS = 16
         const val DECKS = 2
         const val HOT_CUES = 8
         const val DUCK_DB = -12f

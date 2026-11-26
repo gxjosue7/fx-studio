@@ -1,6 +1,7 @@
 package com.fxstudio.app.midi
 
 import com.fxstudio.app.state.DjController
+import com.fxstudio.app.state.DjFx
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -106,7 +107,7 @@ class MidiController(
             MidiAction.AUTO_LOOP -> if (on) dj.autoLoop(d, 4.0)
             MidiAction.LOOP_EXIT -> if (on) dj.loopExit(d)
             MidiAction.FX_TOGGLE -> if (on) dj.fxSlot(d, t.index).let { s -> dj.setFxEnabled(d, t.index, !s.enabled) }
-            MidiAction.FX_PAD -> if (on) dj.quickFx(d, dj.quickFxId(d, t.index))
+            MidiAction.FX_PAD -> dj.quickFxId(d, t.index).let { id -> if (id == DjFx.REV) dj.reverse(d, on) else if (on) dj.quickFx(d, id) }
             MidiAction.PERF_PAD -> if (on) { val id = dj.perfPad(d, t.index); heldPerf[d to t.index] = id; dj.perfDown(d, id) }
                 else heldPerf.remove(d to t.index)?.let { dj.perfUp(d, it) }
             MidiAction.SFX_PAD -> sfxPad(t.index, on)

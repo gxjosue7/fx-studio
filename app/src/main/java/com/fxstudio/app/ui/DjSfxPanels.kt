@@ -98,7 +98,7 @@ internal fun DjSfxTab(graph: AppGraph, actions: UiActions) {
             Spacer(Modifier.height(4.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 DjKnob("NÍVEL SFX", (st.masterDb + 40f) / 46f, bipolar = false, color = Fx.Amber, size = 26.dp,
-                    onChange = { sfx.setMaster(it * 46f - 40f) }, onReset = { sfx.setMaster(-3f) })
+                    onChange = { sfx.setMaster(it * 46f - 40f) }, onReset = { sfx.setMaster(0f) })
                 Spacer(Modifier.width(6.dp))
                 SmallKey("■ STOP ALL", Fx.Red, Modifier.testTag("sfx_stop_all")) { sfx.stopAll() }
             }

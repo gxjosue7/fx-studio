@@ -6,6 +6,15 @@
 namespace fx {
 
 // ------------------------------------------------------------------------------------- TailFx
+// Levels of the generated PERF sounds, measured against a mastered track (-11 dBFS RMS) in the host test "perf: levels": the
+// noise riser added only ~1 dB at its peak, the vinyl noise sat 37 dB under the music, and the echo / reverb tails started 4-5 dB
+// under the dry sound and died quickly. They are now raised (the master limiter keeps the sum under the ceiling).
+static constexpr float kEchoOut = 1.45f;        // +3.2 dB: echo / ping-pong / spiral repeats
+static constexpr float kReverbOut = 0.85f;      // +4.6 dB (was 0.5): reverb tails
+static constexpr float kNoiseSweepLevel = 0.8f;  // was 0.35 (+7.2 dB): the 4-beat noise riser
+static constexpr float kVinylHiss = 0.12f;      // was 0.01 (+21.6 dB): vinyl hiss
+static constexpr float kVinylCrackle = 0.55f;   // was 0.25 (+6.8 dB): vinyl crackles
+
 void TailFx::prepare(float sr) {
     sr_ = sr;
     size_ = (int)(sr * 3.0f) + 8;
@@ -81,8 +90,8 @@ void TailFx::process(const float* inL, const float* inR, float inGain, float* ou
                 ix = (ix + 1) % (int)b.size();
                 v = o;
             }
-            yl += s[0] * 0.5f;
-            yr += s[1] * 0.5f;
+            yl += s[0] * kReverbOut;
+            yr += s[1] * kReverbOut;
         }
         if (mode_ != kReverb) {
             double d;
@@ -101,8 +110,8 @@ void TailFx::process(const float* inL, const float* inR, float inGain, float* ou
                 dl_[(size_t)w_] = flushDenorm(xl + lpL_ * fb_);
                 dr_[(size_t)w_] = flushDenorm(xr + lpR_ * fb_);
             }
-            yl += el;
-            yr += er;
+            yl += el * kEchoOut;
+            yr += er * kEchoOut;
         } else {
             dl_[(size_t)w_] = dr_[(size_t)w_] = 0.0f;
         }
@@ -205,7 +214,7 @@ void PerfPost::process(float* l, float* r, int n, double beat, double bpf) {
             else {
                 const float uu = (float)std::max(0.0, u);
                 if ((i & 15) == 0) noiseF_.set(sr_, 300.0f * std::pow(40.0f, uu), 2.0f);
-                noiseLevel_ = 0.35f * uu * uu;
+                noiseLevel_ = kNoiseSweepLevel * uu * uu;
             }
         } else noiseLevel_ = std::max(0.0f, noiseLevel_ - 1.0f / (0.01f * sr_));
         if (noiseLevel_ > 0.0f) {
@@ -216,8 +225,8 @@ void PerfPost::process(float* l, float* r, int n, double beat, double bpf) {
         }
         // ---- vinyl noise: hiss + sparse crackles ----
         if (vinyl) {
-            hissLp_ += 0.08f * (rnd() * 0.01f - hissLp_);
-            if (rnd() > 0.9993f) crackle_ = 0.25f * (0.4f + 0.6f * std::fabs(rnd()));
+            hissLp_ += 0.08f * (rnd() * kVinylHiss - hissLp_);
+            if (rnd() > 0.9993f) crackle_ = kVinylCrackle * (0.4f + 0.6f * std::fabs(rnd()));
             const float cr = crackle_ * rnd();
             crackle_ *= 0.86f;
             a += hissLp_ + cr;
