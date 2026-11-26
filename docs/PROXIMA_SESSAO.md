@@ -9,7 +9,7 @@ O que já está pronto (até a 1.5.0): DJ FX (pads PERF, 28 efeitos) e Sound FX 
 3. **Remix com IA (opcional)**: avaliar um modelo de separação com licença compatível e versão quantizada (ex.: exportar para ONNX/TFLite) — só se o tempo e a temperatura no Snapdragon 685 forem aceitáveis; a interface já aceita stems externos (mesmo formato de cache). Alternativa: separar no computador e importar os stems.
 4. **MIDI**: LEDs de retorno, mapeamentos prontos de controladores populares, sensibilidade do jog configurável na tela.
 5. **Pré-escuta**: botão de "split" com o master em estéreo quando a interface tem 4 canais (hoje 1/2 estéreo + 3/4 estéreo); medidor de nível do fone.
-6. **Sons**: tom dos packs ajustável (transposição), mais variações por gênero, exportar/compartilhar packs do usuário via manifesto.
+6. **Sons — PRIORIDADE (substitui "mais variações por gênero")**: **samples reais** de bibliotecas gratuitas com licença de redistribuição (CC0 primeiro), no lugar de mais síntese. Plano completo, fontes, critérios e lacunas em **`docs/SONS.md`** (§3–§7). Ordem: combinar com o Josué o fluxo de download (Chrome Tools logado na Freesound/Sonniss ou download manual) → curadoria + manifesto de licenças → `AssetPackInstaller` + metadados/créditos → remontar bancos SFX e kits. **Nunca preencher lacunas com sons sintetizados.** Depois: transposição de tom dos packs, exportar/compartilhar packs via manifesto.
 
 ## Prompt para iniciar a próxima sessão (copie e cole)
 
@@ -17,6 +17,8 @@ O que já está pronto (até a 1.5.0): DJ FX (pads PERF, 28 efeitos) e Sound FX 
 Projeto FX Studio (Android: Kotlin + Compose + C++/Oboe), repositório gxjosue7/fx-studio, branch main, pasta /home/user/fxstudio. Leia primeiro CLAUDE.md e docs/PROXIMA_SESSAO.md (estado, regras e pendências).
 
 Regras: responda em pt-BR; trabalhe direto na main, sem branch separada; pode fazer push ao finalizar, publicar release e distribuir os APKs (release e debug, mesma assinatura, com SHA-256 no entregas/LEIA-ME.md); nunca versionar a keystore; não remova funcionalidades existentes; não substitua tecnologias importantes sem avaliar o impacto; não incorpore conteúdo protegido sem licença; separe teste automático (computador) de validação física (Redmi Note 13 4G) e nunca diga que algo foi validado fisicamente se não foi.
+
+Atenção: a biblioteca de sons deve virar de SAMPLES REAIS com licença de redistribuição (leia docs/SONS.md, topo); não crie sons sintetizados para preencher a biblioteca.
 
 Objetivo: executar as pendências de docs/PROXIMA_SESSAO.md (assinatura da release 1.4.0 com a chave original, melhorias de MIDI/pré-escuta/sons, avaliação de IA para stems) e corrigir o que a validação física no Redmi apontar (relatórios do Laboratório que eu enviar). Conduza com autonomia; para cada item faça benchmark/pesquisa quando o plano pedir, implemente só o que for aceitável no Redmi Note 13 4G e documente as limitações. No fim, relatório: o que foi implementado, testado, desempenho, o que depende de validação física, pendências, commits e próximas prioridades.
 ```

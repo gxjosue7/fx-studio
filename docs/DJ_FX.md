@@ -35,7 +35,7 @@ Configuração no painel **FX · SAMPLER**: abas **SOUND FX** (bancos, pads, son
 - Leitura em velocidade alta com o mesmo anti-aliasing do scratch; perto de parado o som some (sem "DC"); durante um efeito de movimento o deck não lidera nem segue o SYNC; "soltar" nunca é descartado (como ROLL/CUE).
 - Já existiam e continuam: ROLL/slip roll, REV/censor, os 74 efeitos dos slots (flanger, phaser, bitcrusher, distortion, lo-fi, vinyl, tape stop, stutter, beat repeat, ping pong…) e os 8 FX pads configuráveis por deck (1.4.1).
 
-## Sound FX (`SfxFactory.cpp`: 74 sons sintetizados pelo app)
+## Sound FX (`SfxFactory.cpp`: 74 sons sintetizados pelo app — legado; ver direção em `docs/SONS.md`)
 
 Nenhum sample de terceiros. Cada som é gerado por síntese/processamento (osciladores, ruído filtrado, modos metálicos inarmônicos, vozes por formantes, motor por pulsos de combustão, instrumentos do `DrumSynth`, reverb/eco do próprio motor).
 
@@ -67,7 +67,7 @@ Referência de estilos usada para montar os bancos (sem copiar faixas): funk car
 
 ## Pesquisa e licenças
 
-Organização inspirada em bibliotecas de DJ/produção (Splice, Cymatics, Loopmasters, Native Instruments, coleções de DJ drops): categorias por função (impactos, transições, sirenes, vocais, FX), bancos por estilo, favoritos e pré-escuta. **Nenhum arquivo dessas bibliotecas foi usado**: as licenças "royalty-free" delas permitem usar os samples dentro de músicas, mas em geral não permitem redistribuir os arquivos originais isoladamente (como dentro de um app). Bancos CC0 (ex.: Freesound) exigiriam verificar a licença de cada arquivo; optou-se por **síntese própria** para todos os 74 sons, eliminando a dúvida de procedência.
+Organização inspirada em bibliotecas de DJ/produção (Splice, Cymatics, Loopmasters, Native Instruments, coleções de DJ drops): categorias por função (impactos, transições, sirenes, vocais, FX), bancos por estilo, favoritos e pré-escuta. **Nenhum arquivo dessas bibliotecas foi usado**: as licenças "royalty-free" delas permitem usar os samples dentro de músicas, mas em geral não permitem redistribuir os arquivos originais isoladamente (como dentro de um app). Bancos CC0 (ex.: Freesound) exigiriam verificar a licença de cada arquivo; optou-se (na 1.5.0) por **síntese própria** para todos os 74 sons. **Decisão revista em 2026-11-26:** a síntese não atingiu a qualidade esperada; a direção agora é **samples reais com licença de redistribuição (prioridade CC0)** — ver `docs/SONS.md` (§3–§7). Os 74 sons sintetizados ficam como conteúdo básico/legado; não criar novos sons simulados.
 
 ## Desempenho (computador) e o que falta validar no aparelho
 

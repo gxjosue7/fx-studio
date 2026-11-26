@@ -11,6 +11,7 @@ App Android (Kotlin + Jetpack Compose + C++/Oboe + JNI). Repositório: https://g
 - Versão PC na mesma pasta `entregas/`, nome + "pc" (`FX-Studio-pc.msi`, `FX-Studio-pc-portatil.zip`), gerada pelo workflow do Windows com bytes/SHA-256 no LEIA-ME.
 - Entregar sempre os APKs (release e debug) em `entregas/` + `LEIA-ME.md` com bytes e SHA-256 (o usuário já ficou chateado quando não vieram).
 - Sem conteúdo protegido de terceiros no repositório (sons, músicas): só conteúdo original ou com licença.
+- **BIBLIOTECA DE SONS = SAMPLES REAIS (decisão de 2026-11-26).** A biblioteca atual (187 sons dos packs, 74 Sound FX, 45 instrumentos dos Drums, FX Pads) é **100% sintetizada e foi considerada insuficiente**. **Não criar mais sons simulados/sintetizados para preencher a biblioteca**; incorporar **samples reais** (WAV/FLAC/OGG) de bibliotecas gratuitas **com licença que permita incorporar e redistribuir dentro do app** (prioridade **CC0**; CC BY só com tela de créditos; nada de NC/ND, "royalty-free só dentro de músicas", Mixkit/Pixabay/Looperman sem autorização). Sem origem/licença comprovada = "desconhecida" = não usar. Registrar fonte, autor, URL e licença por arquivo. Detalhes, fontes avaliadas, critérios e plano em **`docs/SONS.md`** (topo). Baixar da Freesound/Sonniss exige conta do Josué: usar Chrome Tools logado ou download manual dele; nunca burlar login; a API da Freesound é só não comercial.
 
 ## Estado (versão 1.5.2)
 - **Modo Independente** (FX Pads, Drum Pads, Drum Machine, kits), **Processar** (rack de 60 efeitos), **Presets**, **Direto**, **Validação** (Laboratório I, D, A, B, C, J).
@@ -36,7 +37,7 @@ App Android (Kotlin + Jetpack Compose + C++/Oboe + JNI). Repositório: https://g
 - `midi/` (parser, mapper/LEARN, `MidiController`, `AndroidMidi`), `studio/` (`SoundPacks`, `SoundLibrary`, `SfxBanks`, `RemixController`, `AndroidStudio`), `state/DjPerf.kt`, `state/DjCue.kt`.
 - `ui/`: `StudioScreen` (aba Estúdio), `DjCueMidiPanels`, `DjSfxPanels`, `DjScreen`, `DjPanels`, `DjLibraryScreen` (painel único), `LibraryScreen` (aba), `LabScreen`, `AppRoot` (`Tab`).
 - `validation/`: Laboratório (`LabEngine`, `DjLab`, `VerdictRules`).
-- Docs: `docs/DJ.md`, `ARCHITECTURE.md`, `TESTING.md`, `VALIDACAO_REDMI.md`, `README.md`, `entregas/LEIA-ME.md`, `docs/PROXIMA_SESSAO.md` (pendências e prompt da próxima sessão).
+- Docs: `docs/SONS.md` (**biblioteca de sons: auditoria, direção, licenças**), `docs/DJ.md`, `ARCHITECTURE.md`, `TESTING.md`, `VALIDACAO_REDMI.md`, `README.md`, `entregas/LEIA-ME.md`, `docs/PROXIMA_SESSAO.md` (pendências e prompt da próxima sessão).
 
 ## Regras de áudio em tempo real (não quebrar)
 - Callback de áudio sem alocação, trava ou syscall. Comunicação por atômicos e anéis com timestamp (eventos velhos >250 ms são descartados, exceto "soltar": pause, cue, jog, roll, reverse). Liberação de memória pelo anel de retire, fora do callback.
@@ -48,6 +49,11 @@ App Android (Kotlin + Jetpack Compose + C++/Oboe + JNI). Repositório: https://g
 - Teste de UI com corrotina que volta para a Main (Robolectric com looper pausado): usar `pumpUntil` (StudioUiTest.kt), não `compose.waitUntil`.
 - Lições: `AlertDialog` com `BasicTextField` no slot de texto trava o Robolectric/Compose (medição intrínseca): usar `Dialog` próprio. No teste de UI, não usar `runBlocking` na main nem `withContext(Main)` no DjLab.
 - Build: `./gradlew :app:assembleRelease :app:assembleDebug` (sem `-PunsignedRelease`: assina); conferir o certificado do APK com `apksigner verify --print-certs`.
+
+## Biblioteca de sons: realidade atual (auditoria 2026-11-26)
+- **0 arquivos de áudio no repositório**; tudo é gerado por código C++ (`SoundFactory`, `SfxFactory`, `DrumSynth`, `Sources`). Nenhum sample de terceiros; nenhum sample real distribuído. Sem permissão INTERNET (offline). Sem Web Audio (app nativo).
+- `PackManifest` (`SoundPacks.kt`, exige licença) **só é usado em testes**: falta o instalador de packs OFFICIAL, o diretório `assets/samplepacks`, metadados de licença por som e tela de créditos. Limites de importação inconsistentes (Drums 10 s/16 slots × Estúdio/SFX 60 s).
+- Próxima etapa: curadoria de samples reais (Freesound CC0 etc.) conforme `docs/SONS.md` §4–§7.
 
 ## Pendências
 Ver `docs/PROXIMA_SESSAO.md` (validação física da 1.3 e 1.4, assinatura da release, backend de IA para stems).

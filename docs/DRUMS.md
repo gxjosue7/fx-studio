@@ -1,6 +1,6 @@
 # Drums: Drum Pads, Drum Machine, Kits e Drum FX
 
-Seção do **Modo Independente** (aba Efeitos › Modo Independente › DRUM PADS / DRUM MACHINE / KITS). Todos os sons são **sintetizados em tempo real** pelo motor C++ (`DrumSynth.cpp`): nenhum sample de terceiros é distribuído. A bateria toca pela mesma saída do Spotify (inclusive Bluetooth), sem capturar, reconhecer ou alterar o áudio de outro app.
+Seção do **Modo Independente** (aba Efeitos › Modo Independente › DRUM PADS / DRUM MACHINE / KITS). Todos os sons são **sintetizados em tempo real** pelo motor C++ (`DrumSynth.cpp`): nenhum sample de terceiros é distribuído (hoje). **Direção definida em 2026-11-26:** kits com **samples reais** licenciados para redistribuição (ver `docs/SONS.md`); os instrumentos sintetizados ficam como básicos/legado. A bateria toca pela mesma saída do Spotify (inclusive Bluetooth), sem capturar, reconhecer ou alterar o áudio de outro app.
 
 ## Os 45 instrumentos
 
