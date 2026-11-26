@@ -110,8 +110,8 @@ fun AppRoot(graph: AppGraph, actions: UiActions, navRequest: MutableStateFlow<Ta
                             icon = { Icon(t.icon, null) },
                             label = { Text(t.label, maxLines = 1, softWrap = false, fontSize = 10.sp, overflow = androidx.compose.ui.text.style.TextOverflow.Clip) },
                             colors = NavigationBarItemDefaults.colors(
-                                selectedIconColor = Fx.Cyan, selectedTextColor = Fx.Cyan,
-                                indicatorColor = Fx.Electric.copy(alpha = 0.18f),
+                                selectedIconColor = Fx.Orange, selectedTextColor = Fx.Orange,
+                                indicatorColor = Fx.Orange.copy(alpha = 0.16f),
                                 unselectedIconColor = Fx.TextDim, unselectedTextColor = Fx.TextDim,
                             ),
                         )

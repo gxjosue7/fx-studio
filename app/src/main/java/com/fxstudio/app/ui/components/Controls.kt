@@ -1,6 +1,10 @@
 package com.fxstudio.app.ui.components
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -57,7 +61,7 @@ import kotlin.math.cos
 import kotlin.math.log10
 import kotlin.math.sin
 
-/** Rotary knob: vertical drag to change, double-tap to reset. [value] is normalised 0..1. */
+/** Rotary knob (hardware look): vertical drag to change, double-tap to reset. [value] is normalised 0..1. */
 @Composable
 fun Knob(
     value: Float,
@@ -72,36 +76,21 @@ fun Knob(
     val current by rememberUpdatedState(value)
     val change by rememberUpdatedState(onChange)
     var accum by remember { mutableFloatStateOf(0f) }
+    var dragging by remember { mutableStateOf(false) }
+    val glow by animateFloatAsState(if (dragging) 1f else 0f, tween(if (dragging) 50 else 280), label = "knobGlow")
     Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
         Canvas(
             Modifier
                 .size(diameter)
                 .pointerInput(Unit) {
-                    detectDragGestures(onDragStart = { accum = current }) { change2, drag ->
+                    detectDragGestures(onDragStart = { accum = current; dragging = true }, onDragEnd = { dragging = false }, onDragCancel = { dragging = false }) { change2, drag ->
                         change2.consume()
                         accum = (accum - drag.y / (size.height * 3.2f) + drag.x / (size.width * 6f)).coerceIn(0f, 1f)
                         change(accum)
                     }
                 }
                 .pointerInput(onReset) { detectTapGestures(onDoubleTap = { onReset?.invoke() }) },
-        ) {
-            val stroke = this.size.minDimension * 0.09f
-            val pad = stroke * 1.2f
-            val arcSize = Size(this.size.width - 2 * pad, this.size.height - 2 * pad)
-            val topLeft = Offset(pad, pad)
-            drawArc(Fx.Line, 135f, 270f, false, topLeft, arcSize, style = Stroke(stroke, cap = StrokeCap.Round))
-            drawArc(
-                Brush.sweepGradient(listOf(color.copy(alpha = 0.55f), color, color)),
-                135f, 270f * value.coerceIn(0f, 1f), false, topLeft, arcSize, style = Stroke(stroke, cap = StrokeCap.Round),
-            )
-            val r = this.size.minDimension / 2f - pad * 2.2f
-            drawCircle(Brush.radialGradient(listOf(Fx.Panel3, Fx.Panel)), r, center)
-            drawCircle(Fx.Line, r, center, style = Stroke(1.5f))
-            val ang = Math.toRadians((135.0 + 270.0 * value.coerceIn(0f, 1f)))
-            val p1 = Offset(center.x + (r * 0.35f) * cos(ang).toFloat(), center.y + (r * 0.35f) * sin(ang).toFloat())
-            val p2 = Offset(center.x + (r * 0.85f) * cos(ang).toFloat(), center.y + (r * 0.85f) * sin(ang).toFloat())
-            drawLine(Color.White, p1, p2, strokeWidth = stroke * 0.55f, cap = StrokeCap.Round)
-        }
+        ) { drawKnob(value, false, color, glow) }
         Text(valueText, color = Fx.Text, fontFamily = Fx.Mono, fontSize = 11.sp, maxLines = 1)
         Text(label.uppercase(), color = Fx.TextDim, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
@@ -200,7 +189,7 @@ fun PeakMeter(peak: Float, label: String, modifier: Modifier = Modifier) {
     }
 }
 
-/** Hardware-style push button with glow when active. */
+/** Hardware-style push button: raised cap that sinks when pressed, LED strip lit when active. */
 @Composable
 fun GlowButton(
     text: String,
@@ -210,14 +199,12 @@ fun GlowButton(
     icon: ImageVector? = null,
     onClick: () -> Unit,
 ) {
-    val bg by animateColorAsState(if (active) color.copy(alpha = 0.22f) else Fx.Panel2, label = "gbBg")
-    val border by animateColorAsState(if (active) color else Fx.Line, label = "gbBorder")
+    val src = remember { MutableInteractionSource() }
+    val pressed by src.collectIsPressedAsState()
     Row(
         modifier
-            .clip(RoundedCornerShape(12.dp))
-            .background(bg)
-            .border(1.dp, border, RoundedCornerShape(12.dp))
-            .clickable(onClick = onClick)
+            .hwKeyFace(color, active, pressed, 8.dp)
+            .clickable(interactionSource = src, indication = null, onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center,
@@ -235,9 +222,7 @@ fun GlowButton(
 fun Panel(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     Box(
         modifier
-            .clip(RoundedCornerShape(16.dp))
-            .background(Brush.verticalGradient(listOf(Fx.Panel2, Fx.Panel)))
-            .border(1.dp, Fx.Line, RoundedCornerShape(16.dp))
+            .hwPlate(14.dp, top = Fx.Panel3, bottom = Fx.Panel)
             .padding(12.dp),
     ) { content() }
 }

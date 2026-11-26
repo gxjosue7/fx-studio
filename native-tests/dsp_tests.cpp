@@ -1025,6 +1025,7 @@ int main(int argc, char** argv) {
                        {"studio: stem files and WAV export", studiotest::testStudioFiles},
                        {"studio: device self-test", studiotest::testStudioSelfTest},
                        {"perf: brakes, spins, rewind, pitch", perftest::testBrakesAndSpins},
+                       {"perf: second press cancels a stopping effect", perftest::testCancelStoppingEffects},
                        {"perf: out tails, gate, sweeps", perftest::testOutTailsAndPost},
                        {"sfx: catalog", perftest::testSfxCatalog},
                        {"sfx: sampler", perftest::testSfxPlayer},

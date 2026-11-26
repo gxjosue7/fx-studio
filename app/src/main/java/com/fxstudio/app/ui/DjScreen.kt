@@ -26,6 +26,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
@@ -81,6 +88,22 @@ import com.fxstudio.app.state.DjPerf
 import com.fxstudio.app.state.DjRecState
 import com.fxstudio.app.state.DjLibrary
 import com.fxstudio.app.state.Waveform
+import com.fxstudio.app.ui.components.Hw
+import com.fxstudio.app.ui.components.HwKnob
+import com.fxstudio.app.ui.components.HwLabel
+import com.fxstudio.app.ui.components.HwMeter
+import com.fxstudio.app.ui.components.HwPad
+import com.fxstudio.app.ui.components.HwPress
+import com.fxstudio.app.ui.components.HwRoundButton
+import com.fxstudio.app.ui.components.JogFaceState
+import com.fxstudio.app.ui.components.drawFaderCapH
+import com.fxstudio.app.ui.components.drawFaderCapV
+import com.fxstudio.app.ui.components.drawFaderSlotV
+import com.fxstudio.app.ui.components.drawJogLive
+import com.fxstudio.app.ui.components.hwJogBase
+import com.fxstudio.app.ui.components.hwKeyFace
+import com.fxstudio.app.ui.components.hwPlate
+import com.fxstudio.app.ui.components.hwWell
 import com.fxstudio.app.ui.theme.Fx
 import kotlinx.coroutines.delay
 import kotlin.math.PI
@@ -102,7 +125,7 @@ object DjColors {
         Color(0xFF3DDC84), Color(0xFFB57BFF), Color(0xFF2FD3E6), Color(0xFF8A7CFF),
     )
     val loop = Color(0xFF3DDC84)
-    val surface = Color(0xFF0B0D12)
+    val surface = Color(0xFF07080A)
     val metal = Color(0xFF15181F)
 }
 
@@ -274,7 +297,7 @@ private fun deckName(d: Int) = if (d == 0) "A" else "B"
 private fun DjTopBar(dj: DjController, loads: List<DeckLoad>, engineOn: Boolean, error: String?, quantize: Boolean, rec: DjRecState,
                      onExit: () -> Unit, onLibrary: () -> Unit, onStart: () -> Unit, onRec: () -> Unit, onPanel: (DjPanelTab) -> Unit,
                      onBpm: (Int) -> Unit) {
-    Row(Modifier.fillMaxWidth().height(28.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().height(28.dp).hwPlate(6.dp, top = Hw.G2, bottom = Hw.G1).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         SmallKey("‹ SAIR", Fx.TextDim, Modifier.testTag("dj_exit"), onClick = onExit)
         Spacer(Modifier.width(6.dp))
         DeckTitle(dj, 0, loads[0], Modifier.weight(1f), onBpm = { onBpm(0) })
@@ -362,7 +385,7 @@ private fun ZoomWave(d: Int, load: DeckLoad, live: State<List<DeckLive>>, frame:
     val ahead = remember(d) { linePaint(color, 2f) }
     val bufPlayed = remember { FloatArray(4 * 2400) }
     val bufAhead = remember { FloatArray(4 * 2400) }
-    Canvas(modifier.clip(RoundedCornerShape(4.dp)).background(Color(0xFF06070A))
+    Canvas(modifier.clip(RoundedCornerShape(4.dp)).hwWell(4.dp)
         .pointerInput(Unit) { detectTapGestures(onDoubleTap = { windowS = when (windowS) { 4f -> 8f; 8f -> 16f; else -> 4f } }) }
         .testTag("dj_wave_$d")) {
         frame.tick.longValue  // redraw every frame the position changes
@@ -445,7 +468,7 @@ private fun Overview(dj: DjController, d: Int, load: DeckLoad, live: State<List<
     var envCount by remember { mutableIntStateOf(0) }
     val paint = remember(d) { linePaint(color.copy(alpha = 0.85f), 2f) }
     val length = { max(load.durationS, live.value[d].length).coerceAtLeast(0.001) }
-    Canvas(modifier.clip(RoundedCornerShape(3.dp)).background(Color(0xFF06070A))
+    Canvas(modifier.clip(RoundedCornerShape(3.dp)).hwWell(3.dp)
         .pointerInput(load.trackId) {
             detectTapGestures(
                 onTap = { o -> if (!dj.fresh(d).playing) dj.seek(d, o.x / size.width * length()) },
@@ -492,12 +515,12 @@ private fun DeckPanel(graph: AppGraph, d: Int, settings: DjDeckSettings, load: D
     var mode by rememberSaveable { mutableStateOf(PadMode.HOT_CUE) }
     var shift by remember { mutableStateOf(false) }
     val haptics = LocalHaptics.current
-    Column(modifier.clip(RoundedCornerShape(8.dp)).background(DjColors.metal).border(1.dp, Fx.Line, RoundedCornerShape(8.dp)).padding(4.dp)) {
+    Column(modifier.hwPlate(10.dp, screws = true).padding(6.dp)) {
         Overview(dj, d, load, live, frame, Modifier.fillMaxWidth().height(16.dp))
         Spacer(Modifier.height(3.dp))
         BoxWithConstraints(Modifier.fillMaxWidth().weight(1f)) {
             val leftW = 60.dp; val rightW = 44.dp
-            val padH = 30.dp; val modeH = 16.dp
+            val padH = 34.dp; val modeH = 18.dp
             val jog = min((maxWidth - leftW - rightW - 10.dp).value, (maxHeight - padH * 2 - modeH - 10.dp).value).coerceAtLeast(80f).dp
             Row(Modifier.fillMaxSize()) {
                 // ---- left: loop, beat jump, shift, CUE, PLAY ----
@@ -519,10 +542,8 @@ private fun DeckPanel(graph: AppGraph, d: Int, settings: DjDeckSettings, load: D
                         RoundKey("▶", Fx.TextDim, 24.dp) { dj.beatJump(d, if (shift) 1.0 else 4.0) }
                     }
                     Spacer(Modifier.height(4.dp))
-                    PressKey(onDown = { shift = true }, onUp = { shift = false }, modifier = Modifier.fillMaxWidth().height(20.dp)
-                        .clip(RoundedCornerShape(4.dp)).background(if (shift) Fx.Text.copy(alpha = 0.85f) else Fx.Panel3)) {
-                        Text("SHIFT", color = if (shift) Color.Black else Fx.TextDim, fontSize = 9.sp, fontWeight = FontWeight.Bold)
-                    }
+                    // SHIFT is a latch: one tap holds it, the next tap releases it (no need to keep a finger on it)
+                    ToggleKey("SHIFT", shift, Fx.Amber, Modifier.fillMaxWidth().testTag("dj_shift_$d")) { shift = !shift; haptics.tick() }
                     Spacer(Modifier.weight(1f))
                     CueButton(dj, d, live, Modifier.testTag("dj_cue_$d"))
                     Spacer(Modifier.height(6.dp))
@@ -535,10 +556,12 @@ private fun DeckPanel(graph: AppGraph, d: Int, settings: DjDeckSettings, load: D
                     Row(Modifier.fillMaxWidth().height(modeH), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
                         PadMode.entries.forEach { m ->
                             val on = m == mode
-                            Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(3.dp)).background(if (on) Fx.Panel3 else Color.Transparent)
-                                .border(1.dp, if (on) Fx.Text.copy(alpha = 0.6f) else Fx.Line, RoundedCornerShape(3.dp)).clickable { mode = m },
+                            val src = remember { MutableInteractionSource() }
+                            val pr by src.collectIsPressedAsState()
+                            Box(Modifier.weight(1f).fillMaxHeight().hwKeyFace(Hw.Orange, on, pr, 3.dp)
+                                .clickable(interactionSource = src, indication = null) { mode = m },
                                 contentAlignment = Alignment.Center) {
-                                Text(m.label, color = if (on) Fx.Text else Fx.TextDim, fontSize = 8.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                                Text(m.label, color = if (on) Color.White else Hw.Silk, fontSize = 7.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false, letterSpacing = 0.sp)
                             }
                         }
                     }
@@ -579,10 +602,10 @@ private fun DeckPanel(graph: AppGraph, d: Int, settings: DjDeckSettings, load: D
 private fun CueButton(dj: DjController, d: Int, live: State<List<DeckLive>>, modifier: Modifier) {
     val atCue by remember(d) { derivedStateOf { val l = live.value[d]; l.loaded && !l.playing && abs(l.position - l.cue) < 0.02 } }
     val haptics = LocalHaptics.current
-    PressKey(onDown = { dj.cueDown(d); haptics.tick() }, onUp = { dj.cueUp(d) },
-        modifier = modifier.size(46.dp).clip(CircleShape).background(DjColors.metal)
-            .border(3.dp, if (atCue) DjColors.cue else DjColors.cue.copy(alpha = 0.35f), CircleShape)) {
-        Text("CUE", color = Fx.Text, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+    HwPress(onDown = { dj.cueDown(d); haptics.tick() }, onUp = { dj.cueUp(d) }, modifier = modifier) { pressed ->
+        HwRoundButton(DjColors.cue, atCue, pressed, 48.dp) {
+            Text("CUE", color = Hw.SteelHi, fontSize = 11.sp, fontWeight = FontWeight.Black, letterSpacing = 0.5.sp)
+        }
     }
 }
 
@@ -590,10 +613,10 @@ private fun CueButton(dj: DjController, d: Int, live: State<List<DeckLive>>, mod
 private fun PlayButton(dj: DjController, d: Int, live: State<List<DeckLive>>, modifier: Modifier) {
     val playing by remember(d) { derivedStateOf { live.value[d].playing } }
     val haptics = LocalHaptics.current
-    PressKey(onDown = { dj.playPause(d); haptics.tick() },
-        modifier = modifier.size(46.dp).clip(CircleShape).background(DjColors.metal)
-            .border(3.dp, if (playing) DjColors.play else DjColors.play.copy(alpha = 0.35f), CircleShape)) {
-        Text(if (playing) "❚❚" else "▶", color = Fx.Text, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+    HwPress(onDown = { dj.playPause(d); haptics.tick() }, modifier = modifier) { pressed ->
+        HwRoundButton(DjColors.play, playing, pressed, 48.dp) {
+            Text(if (playing) "❚❚" else "▶", color = if (playing) DjColors.play else Hw.SteelHi, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+        }
     }
 }
 
@@ -657,7 +680,7 @@ private fun PerformancePad(graph: AppGraph, d: Int, i: Int, mode: PadMode, shift
         PadMode.SFX -> sfxItem?.name?.uppercase()?.take(9) ?: "—"
     }
     val on = lit || fxOn || sfxOn
-    PressKey(
+    HwPress(
         onDown = {
             haptics.tick()
             when (mode) {
@@ -680,13 +703,12 @@ private fun PerformancePad(graph: AppGraph, d: Int, i: Int, mode: PadMode, shift
                 else -> {}
             }
         },
-        modifier = modifier.clip(RoundedCornerShape(5.dp))
-            .background(Brush.verticalGradient(if (on) listOf(base, base.copy(alpha = 0.75f)) else listOf(base.copy(alpha = 0.22f), base.copy(alpha = 0.12f))))
-            .border(1.dp, base.copy(alpha = if (on) 1f else 0.45f), RoundedCornerShape(5.dp))
-            .testTag("dj_pad_${d}_$i"),
-    ) {
-        Text(label, color = if (on) Color.Black else base.copy(alpha = 0.9f), fontSize = if (mode == PadMode.SAMPLER || mode == PadMode.FX || mode == PadMode.PERF || mode == PadMode.SFX) 7.5.sp else 10.sp,
+        modifier = modifier.testTag("dj_pad_${d}_$i"),
+    ) { pressed ->
+      HwPad(base, on, pressed, Modifier.fillMaxSize()) {
+        Text(label, color = if (on || pressed) Color.Black else Color.White.copy(alpha = 0.92f), fontSize = if (mode == PadMode.SAMPLER || mode == PadMode.FX || mode == PadMode.PERF || mode == PadMode.SFX) 7.5.sp else 10.sp,
             fontWeight = FontWeight.Bold, maxLines = 1)
+      }
         if (mode == PadMode.FX) {
             androidx.compose.material3.DropdownMenu(fxMenu, onDismissRequest = { fxMenu = false }, modifier = Modifier.testTag("dj_fx_menu_${d}_$i")) {
                 Text("FX PAD ${i + 1} · DECK ${if (d == 0) "A" else "B"}", color = Fx.TextDim, fontSize = 10.sp, modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
@@ -708,7 +730,8 @@ private fun PerformancePad(graph: AppGraph, d: Int, i: Int, mode: PadMode, shift
 private fun JogWheel(dj: DjController, d: Int, settings: DjDeckSettings, load: DeckLoad, live: State<List<DeckLive>>, frame: DjFrame, modifier: Modifier) {
     val color = DjColors.deck[d]
     var touching by remember { mutableStateOf(false) }
-    Box(modifier, contentAlignment = Alignment.Center) {
+    // Static layer (housing, grooves, bezel) is cached; only the LED ring, marker and arcs redraw with the position.
+    Box(modifier.hwJogBase(color), contentAlignment = Alignment.Center) {
         Canvas(Modifier.fillMaxSize().pointerInput(d) {
             awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = false)
@@ -716,7 +739,7 @@ private fun JogWheel(dj: DjController, d: Int, settings: DjDeckSettings, load: D
                 val r = min(size.width, size.height) / 2f
                 val dist = (down.position - c).getDistance()
                 if (dist > r * 1.05f) return@awaitEachGesture
-                val platter = dist < r * 0.78f
+                val platter = dist < r * 0.835f
                 down.consume()
                 if (platter) { dj.jogTouch(d, true); touching = true }
                 var last = atan2(down.position.y - c.y, down.position.x - c.x)
@@ -740,30 +763,9 @@ private fun JogWheel(dj: DjController, d: Int, settings: DjDeckSettings, load: D
         }) {
             frame.tick.longValue
             val l = live.value[d]
-            val r = size.minDimension / 2f
-            // rim
-            drawCircle(Brush.radialGradient(listOf(Color(0xFF2A2E38), Color(0xFF14161C)), center, r), r)
-            for (k in 0 until 48) {
-                val a = k / 48f * 2 * PI
-                val p1 = Offset(center.x + (r * 0.86f) * cos(a).toFloat(), center.y + (r * 0.86f) * sin(a).toFloat())
-                val p2 = Offset(center.x + (r * 0.96f) * cos(a).toFloat(), center.y + (r * 0.96f) * sin(a).toFloat())
-                drawLine(Color(0xFF3A3F4C), p1, p2, 2f)
-            }
-            // platter
-            val pr = r * 0.78f
-            drawCircle(Brush.radialGradient(listOf(Color(0xFF1C1F27), Color(0xFF0C0D11)), center, pr), pr)
-            drawCircle(if (touching) color else color.copy(alpha = if (l.playing) 0.8f else 0.3f), pr, center, style = Stroke(if (touching) 4f else 2.5f))
-            // rotating marker (follows the record position)
-            val turns = frame.pos[d] / DjController.FRAMES_PER_REV_S
-            rotate(((turns % 1.0) * 360.0).toFloat(), center) {
-                drawLine(Color.White, Offset(center.x, center.y - pr * 0.98f), Offset(center.x, center.y - pr * 0.62f), 5f, cap = StrokeCap.Round)
-            }
-            // progress ring of the centre display
-            val dr = r * 0.5f
-            drawCircle(Color(0xFF07080B), dr, center)
             val len = max(load.durationS, l.length)
-            if (len > 0) drawArc(color.copy(alpha = 0.8f), -90f, (360f * (frame.pos[d] / len).toFloat()).coerceIn(0f, 360f), false,
-                Offset(center.x - dr, center.y - dr), Size(dr * 2, dr * 2), style = Stroke(3f))
+            drawJogLive(JogFaceState(color, l.playing, touching, frame.pos[d] / DjController.FRAMES_PER_REV_S,
+                if (len > 0f && load.trackId != null) (frame.pos[d] / len).toFloat().coerceIn(0f, 1f) else -1f))
         }
         JogDisplay(dj, d, settings, load, live, frame)
     }
@@ -775,16 +777,20 @@ private fun JogDisplay(dj: DjController, d: Int, settings: DjDeckSettings, load:
     val len = max(load.durationS, live.value[d].length)
     val (bt, tag) = bpmText(dj, d, load)
     val synced by remember(d) { derivedStateOf { live.value[d].synced } }
+    val playing by remember(d) { derivedStateOf { live.value[d].playing } }
     val pitch = if (synced) live.value[d].effPitch else settings.pitch
+    val col = DjColors.deck[d]
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(if (playing) "▶" else "❚❚", color = if (playing) DjColors.play else Fx.TextFaint, fontSize = 7.sp)
+            Spacer(Modifier.width(3.dp))
             if (tag.isNotEmpty() && tag != "ANALISANDO") Text(tag, color = Fx.Amber, fontSize = 9.sp, fontWeight = FontWeight.Bold)
-            Text(bt, color = Fx.Text, fontFamily = Fx.Mono, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+            Text(bt, color = Hw.SteelHi, fontFamily = Fx.Mono, fontSize = 15.sp, fontWeight = FontWeight.Bold)
         }
         Text((if (synced) "SYNC " else "") + "%+.1f%% ±%d".format(pitch * 100, (settings.pitchRange * 100).toInt()),
-            color = if (synced) DjColors.play else Fx.TextDim, fontSize = 8.sp)
-        Text(tenthsText(tenths / 10.0), color = Fx.Text, fontFamily = Fx.Mono, fontSize = 10.sp)
-        Text("-" + tenthsText(max(0.0, len - tenths / 10.0)), color = DjColors.deck[d], fontFamily = Fx.Mono, fontSize = 10.sp)
+            color = if (synced) DjColors.play else Hw.SilkDim, fontSize = 8.sp, fontFamily = Fx.Mono)
+        Text(tenthsText(tenths / 10.0), color = Hw.SteelHi, fontFamily = Fx.Mono, fontSize = 10.sp)
+        Text("-" + tenthsText(max(0.0, len - tenths / 10.0)), color = col, fontFamily = Fx.Mono, fontSize = 10.sp)
     }
 }
 
@@ -799,9 +805,11 @@ private fun PitchFader(settings: DjDeckSettings, onChange: (Float) -> Unit, onRe
     val cur by rememberUpdatedState(settings)
     val change by rememberUpdatedState(onChange)
     var acc by remember { mutableFloatStateOf(0f) }
+    var dragging by remember { mutableStateOf(false) }
+    val glow by animateFloatAsState(if (dragging || locked) 1f else 0f, tween(if (dragging) 50 else 260), label = "pitchGlow")
     // systemGestureExclusion: deck B's fader sits on the screen edge, where a drag would be "back".
     Canvas(modifier.noSystemGestures().pointerInput(Unit) {
-        detectDragGestures(onDragStart = { acc = cur.pitch }) { ch, drag ->
+        detectDragGestures(onDragStart = { acc = cur.pitch; dragging = true }, onDragEnd = { dragging = false }, onDragCancel = { dragging = false }) { ch, drag ->
             ch.consume()
             val range = cur.pitchRange
             acc = (acc + drag.y / (size.height * 0.9f) * 2 * range).coerceIn(-range, range)
@@ -809,16 +817,12 @@ private fun PitchFader(settings: DjDeckSettings, onChange: (Float) -> Unit, onRe
         }
     }.pointerInput(Unit) { detectTapGestures(onDoubleTap = { onReset() }) }) {
         val w = size.width; val h = size.height
-        val top = 10f; val bottom = h - 10f
-        drawRoundRect(Color(0xFF07080B), Offset(w / 2 - 4f, top), Size(8f, bottom - top), androidx.compose.ui.geometry.CornerRadius(4f))
-        for (k in 0..8) { val y = top + (bottom - top) * k / 8f; drawLine(Fx.Line, Offset(w * 0.12f, y), Offset(w * 0.3f, y), 1.5f); drawLine(Fx.Line, Offset(w * 0.7f, y), Offset(w * 0.88f, y), 1.5f) }
-        drawLine(DjColors.play.copy(alpha = 0.6f), Offset(w * 0.05f, (top + bottom) / 2), Offset(w * 0.95f, (top + bottom) / 2), 2f)
+        val capH = min(26f, h * 0.18f)
+        val top = capH / 2f + 2f; val bottom = h - capH / 2f - 2f
+        drawFaderSlotV(w / 2f, top, bottom, w * 0.08f, 8, if (cur.pitch == 0f) DjColors.play else DjColors.play.copy(alpha = 0.7f))
         val v = (cur.pitch / cur.pitchRange).coerceIn(-1f, 1f)
         val y = (top + bottom) / 2 + v * (bottom - top) / 2
-        drawRoundRect(Brush.verticalGradient(listOf(Color(0xFFDADDE5), Color(0xFF8A8F9C)), startY = y - 12f, endY = y + 12f),
-            Offset(w * 0.1f, y - 12f), Size(w * 0.8f, 24f), androidx.compose.ui.geometry.CornerRadius(4f))
-        drawLine(if (cur.pitch == 0f) DjColors.play else Color.Black, Offset(w * 0.1f, y), Offset(w * 0.9f, y), 2f)
-        if (locked) drawRect(DjColors.play.copy(alpha = 0.18f), size = size)  // following the master: tempo set by SYNC
+        drawFaderCapV(w / 2f, y, w * 0.8f, capH, if (locked) DjColors.play else DjColors.cue, glow)
     }
 }
 
@@ -826,12 +830,12 @@ private fun PitchFader(settings: DjDeckSettings, onChange: (Float) -> Unit, onRe
 @Composable
 private fun MixerPanel(dj: DjController, decks: List<DjDeckSettings>, crossfader: Float, curve: Int, masterDb: Float, samplerDb: Float,
                        live: State<List<DeckLive>>, modifier: Modifier) {
-    Column(modifier.clip(RoundedCornerShape(8.dp)).background(Color(0xFF101318)).border(1.dp, Fx.Line, RoundedCornerShape(8.dp)).padding(4.dp)) {
+    Column(modifier.hwPlate(10.dp, top = Color(0xFF22262C), bottom = Color(0xFF0F1114), screws = true).padding(5.dp)) {
         Row(Modifier.fillMaxWidth().weight(1f)) {
             ChannelStrip(dj, 0, decks[0], live, Modifier.weight(1f).fillMaxHeight())
             Column(Modifier.width(48.dp).fillMaxHeight(), horizontalAlignment = Alignment.CenterHorizontally) {
-                DjKnob("MASTER", (masterDb + 24f) / 30f, bipolar = false, color = Fx.Text, onChange = { dj.setMasterDb(it * 30f - 24f) },
-                    onReset = { dj.setMasterDb(0f) }, size = 30.dp)
+                DjKnob("MASTER", (masterDb + 24f) / 30f, bipolar = false, color = Hw.Orange, onChange = { dj.setMasterDb(it * 30f - 24f) },
+                    onReset = { dj.setMasterDb(0f) }, size = 34.dp)
                 Text("%+.0f dB".format(masterDb), color = Fx.TextDim, fontSize = 7.sp)
                 Spacer(Modifier.height(4.dp))
                 Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
@@ -857,53 +861,29 @@ private fun MixerPanel(dj: DjController, decks: List<DjDeckSettings>, crossfader
 
 @Composable
 private fun ChannelStrip(dj: DjController, d: Int, k: DjDeckSettings, live: State<List<DeckLive>>, modifier: Modifier) {
-    Row(modifier.padding(horizontal = 2.dp)) {
-        Column(Modifier.weight(1f).fillMaxHeight(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.SpaceBetween) {
-            DjKnob("TRIM", (k.trimDb + 24f) / 36f, bipolar = false, color = Fx.TextDim, onChange = { dj.setTrim(d, it * 36f - 24f) }, onReset = { dj.setTrim(d, 0f) })
-            DjKnob("HI", (k.eqHigh + 1f) / 2f, bipolar = true, color = Fx.Text, onChange = { dj.setEq(d, 2, it * 2f - 1f) }, onReset = { dj.setEq(d, 2, 0f) })
-            DjKnob("MID", (k.eqMid + 1f) / 2f, bipolar = true, color = Fx.Text, onChange = { dj.setEq(d, 1, it * 2f - 1f) }, onReset = { dj.setEq(d, 1, 0f) })
-            DjKnob("LOW", (k.eqLow + 1f) / 2f, bipolar = true, color = Fx.Text, onChange = { dj.setEq(d, 0, it * 2f - 1f) }, onReset = { dj.setEq(d, 0, 0f) })
-            DjKnob("FILTER", (k.filter + 1f) / 2f, bipolar = true, color = DjColors.deck[d], onChange = { dj.setFilter(d, it * 2f - 1f) }, onReset = { dj.setFilter(d, 0f) })
-            ToggleKey("🎧 CUE", k.pfl, DjColors.deck[d], Modifier.fillMaxWidth().testTag("dj_pfl_$d"), small = true) { dj.togglePfl(d) }
+    BoxWithConstraints(modifier.padding(horizontal = 2.dp)) {
+        // five knobs + label each + the CUE key share the height: bigger knobs when the screen allows
+        val kn = ((maxHeight - 18.dp) / 5f - 11.dp).coerceIn(24.dp, 36.dp)
+        Row(Modifier.fillMaxSize()) {
+            Column(Modifier.weight(1f).fillMaxHeight(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.SpaceBetween) {
+                DjKnob("TRIM", (k.trimDb + 24f) / 36f, bipolar = false, color = Hw.Orange, onChange = { dj.setTrim(d, it * 36f - 24f) }, onReset = { dj.setTrim(d, 0f) }, size = kn)
+                DjKnob("HI", (k.eqHigh + 1f) / 2f, bipolar = true, color = Hw.Orange, onChange = { dj.setEq(d, 2, it * 2f - 1f) }, onReset = { dj.setEq(d, 2, 0f) }, size = kn)
+                DjKnob("MID", (k.eqMid + 1f) / 2f, bipolar = true, color = Hw.Orange, onChange = { dj.setEq(d, 1, it * 2f - 1f) }, onReset = { dj.setEq(d, 1, 0f) }, size = kn)
+                DjKnob("LOW", (k.eqLow + 1f) / 2f, bipolar = true, color = Hw.Orange, onChange = { dj.setEq(d, 0, it * 2f - 1f) }, onReset = { dj.setEq(d, 0, 0f) }, size = kn)
+                DjKnob("FILTER", (k.filter + 1f) / 2f, bipolar = true, color = DjColors.deck[d], onChange = { dj.setFilter(d, it * 2f - 1f) }, onReset = { dj.setFilter(d, 0f) }, size = kn)
+                ToggleKey("🎧 CUE", k.pfl, DjColors.deck[d], Modifier.fillMaxWidth().testTag("dj_pfl_$d"), small = true) { dj.togglePfl(d) }
+            }
+            Meter({ live.value[d].peak }, Modifier.width(6.dp).fillMaxHeight().padding(vertical = 4.dp))
+            Spacer(Modifier.width(2.dp))
+            ChannelFader(k.fader, onChange = { dj.setFader(d, it) }, color = DjColors.deck[d], modifier = Modifier.width(28.dp).fillMaxHeight().testTag("dj_fader_$d"))
         }
-        Meter({ live.value[d].peak }, Modifier.width(5.dp).fillMaxHeight().padding(vertical = 4.dp))
-        Spacer(Modifier.width(2.dp))
-        ChannelFader(k.fader, onChange = { dj.setFader(d, it) }, color = DjColors.deck[d], modifier = Modifier.width(26.dp).fillMaxHeight().testTag("dj_fader_$d"))
     }
 }
 
-/** Compact rotary control: vertical drag (full range over ~150 dp), double tap resets. [value] 0..1. */
+/** Compact rotary control (hardware knob): vertical drag (full range over ~150 dp), double tap resets. [value] 0..1. */
 @Composable
 internal fun DjKnob(label: String, value: Float, bipolar: Boolean, color: Color, onChange: (Float) -> Unit, onReset: () -> Unit, size: Dp = 26.dp) {
-    val cur by rememberUpdatedState(value)
-    val change by rememberUpdatedState(onChange)
-    var acc by remember { mutableFloatStateOf(0f) }
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(label, color = Fx.TextFaint, fontSize = 7.sp, maxLines = 1)
-        Canvas(Modifier.size(size).pointerInput(Unit) {
-            detectDragGestures(onDragStart = { acc = cur }) { ch, drag ->
-                ch.consume()
-                acc = (acc - drag.y / (150.dp.toPx())).coerceIn(0f, 1f)
-                change(if (bipolar && abs(acc - 0.5f) < 0.02f) 0.5f else acc)  // centre detent
-            }
-        }.pointerInput(Unit) { detectTapGestures(onDoubleTap = { onReset() }) }.testTag("dj_knob_$label")) {
-            val s = this.size.minDimension
-            val stroke = s * 0.11f
-            val tl = Offset(stroke, stroke); val sz = Size(s - 2 * stroke, s - 2 * stroke)
-            drawArc(Fx.Line, 135f, 270f, false, tl, sz, style = Stroke(stroke, cap = StrokeCap.Round))
-            val v = value.coerceIn(0f, 1f)
-            if (bipolar) {
-                val start = 270f; val sweep = (v - 0.5f) * 270f
-                val c = if (v < 0.02f) Fx.Red else color
-                drawArc(c, start, sweep, false, tl, sz, style = Stroke(stroke, cap = StrokeCap.Round))
-            } else drawArc(color, 135f, 270f * v, false, tl, sz, style = Stroke(stroke, cap = StrokeCap.Round))
-            val r = s / 2f - stroke * 1.9f
-            drawCircle(Color(0xFF22262F), r, center)
-            val ang = Math.toRadians(135.0 + 270.0 * v)
-            drawLine(Color.White, center + Offset((r * 0.25f) * cos(ang).toFloat(), (r * 0.25f) * sin(ang).toFloat()),
-                center + Offset((r * 0.95f) * cos(ang).toFloat(), (r * 0.95f) * sin(ang).toFloat()), stroke * 0.6f, cap = StrokeCap.Round)
-        }
-    }
+    HwKnob(label, value, bipolar, color, onChange, onReset, size)
 }
 
 /** Channel fader (0..1), relative drag so touching it never jumps the level. */
@@ -912,21 +892,21 @@ internal fun ChannelFader(value: Float, onChange: (Float) -> Unit, color: Color,
     val cur by rememberUpdatedState(value)
     val change by rememberUpdatedState(onChange)
     var acc by remember { mutableFloatStateOf(0f) }
+    var dragging by remember { mutableStateOf(false) }
+    val glow by animateFloatAsState(if (dragging) 1f else 0f, tween(if (dragging) 50 else 260), label = "faderGlow")
     Canvas(modifier.pointerInput(Unit) {
-        detectDragGestures(onDragStart = { acc = cur }) { ch, drag ->
+        detectDragGestures(onDragStart = { acc = cur; dragging = true }, onDragEnd = { dragging = false }, onDragCancel = { dragging = false }) { ch, drag ->
             ch.consume()
             acc = (acc - drag.y / (size.height - 24f)).coerceIn(0f, 1f)
             change(acc)
         }
     }) {
         val w = size.width; val h = size.height
-        val top = 12f; val bottom = h - 12f
-        drawRoundRect(Color(0xFF05060A), Offset(w / 2 - 3f, top), Size(6f, bottom - top), androidx.compose.ui.geometry.CornerRadius(3f))
-        for (k in 0..10) { val y = bottom - (bottom - top) * k / 10f; drawLine(Fx.Line, Offset(0f, y), Offset(w * 0.25f, y), 1f) }
+        val capH = min(24f, h * 0.16f)
+        val top = capH / 2f + 2f; val bottom = h - capH / 2f - 2f
+        drawFaderSlotV(w / 2f, top, bottom, w * 0.04f, 10, null)
         val y = bottom - (bottom - top) * value.coerceIn(0f, 1f)
-        drawRoundRect(Brush.verticalGradient(listOf(Color(0xFFE2E4EA), Color(0xFF8F94A0)), startY = y - 11f, endY = y + 11f),
-            Offset(w * 0.08f, y - 11f), Size(w * 0.84f, 22f), androidx.compose.ui.geometry.CornerRadius(3f))
-        drawLine(color, Offset(w * 0.08f, y), Offset(w * 0.92f, y), 2.5f)
+        drawFaderCapV(w / 2f, y, w * 0.86f, capH, color, glow)
     }
 }
 
@@ -935,33 +915,39 @@ private fun Crossfader(value: Float, onChange: (Float) -> Unit, modifier: Modifi
     val cur by rememberUpdatedState(value)
     val change by rememberUpdatedState(onChange)
     var acc by remember { mutableFloatStateOf(0f) }
+    var dragging by remember { mutableStateOf(false) }
+    val glow by animateFloatAsState(if (dragging) 1f else 0f, tween(if (dragging) 50 else 260), label = "xfGlow")
     Canvas(modifier.pointerInput(Unit) {
-        detectDragGestures(onDragStart = { acc = cur }) { ch, drag ->
+        detectDragGestures(onDragStart = { acc = cur; dragging = true }, onDragEnd = { dragging = false }, onDragCancel = { dragging = false }) { ch, drag ->
             ch.consume()
             acc = (acc + drag.x / ((size.width - 40f) / 2f)).coerceIn(-1f, 1f)
             change(if (abs(acc) < 0.02f) 0f else acc)
         }
     }.pointerInput(Unit) { detectTapGestures(onDoubleTap = { change(0f) }) }) {
         val w = size.width; val h = size.height; val cy = h / 2
-        val left = 20f; val right = w - 20f
-        drawRoundRect(Color(0xFF05060A), Offset(left, cy - 3f), Size(right - left, 6f), androidx.compose.ui.geometry.CornerRadius(3f))
-        drawLine(Fx.Line, Offset((left + right) / 2, cy - h * 0.4f), Offset((left + right) / 2, cy + h * 0.4f), 1.5f)
+        val left = 22f; val right = w - 22f
+        val slotH = max(5f, h * 0.15f)
+        drawRoundRect(Hw.Well, Offset(left, cy - slotH / 2), Size(right - left, slotH), androidx.compose.ui.geometry.CornerRadius(slotH / 2))
+        drawRoundRect(Color.White.copy(alpha = 0.10f), Offset(left, cy - slotH / 2), Size(right - left, slotH), androidx.compose.ui.geometry.CornerRadius(slotH / 2), style = Stroke(1f))
+        for (k in 0..8) {
+            val x = left + (right - left) * k / 8f
+            val major = k == 0 || k == 4 || k == 8
+            drawLine(if (k == 4) DjColors.play else if (major) Hw.Silk else Hw.SilkDim, Offset(x, cy - h * (if (major) 0.42f else 0.34f)), Offset(x, cy - slotH / 2 - 1f), if (major) 1.6f else 1f)
+        }
         val x = (left + right) / 2 + value.coerceIn(-1f, 1f) * (right - left) / 2
-        drawRoundRect(Brush.horizontalGradient(listOf(Color(0xFF8F94A0), Color(0xFFE2E4EA), Color(0xFF8F94A0)), startX = x - 14f, endX = x + 14f),
-            Offset(x - 14f, cy - h * 0.38f), Size(28f, h * 0.76f), androidx.compose.ui.geometry.CornerRadius(3f))
-        drawLine(Color.Black, Offset(x, cy - h * 0.3f), Offset(x, cy + h * 0.3f), 2f)
-        drawText("A", Offset(4f, cy + 6f), DjColors.deck[0]); drawText("B", Offset(w - 14f, cy + 6f), DjColors.deck[1])
+        drawFaderCapH(x, cy, 30f, h * 0.84f, Color.White, glow)
+        drawLabel("A", Offset(3f, cy + h * 0.28f), DjColors.deck[0]); drawLabel("B", Offset(w - 13f, cy + h * 0.28f), DjColors.deck[1])
     }
 }
 
-private fun DrawScope.drawText(t: String, at: Offset, c: Color) = drawLabel(t, at, c)
-
 @Composable
 private fun AssignSwitch(value: Int, onChange: (Int) -> Unit) {
-    Row(Modifier.clip(RoundedCornerShape(4.dp)).border(1.dp, Fx.Line, RoundedCornerShape(4.dp))) {
-        listOf("A", "THRU", "B").forEachIndexed { i, s ->
-            Box(Modifier.background(if (i == value) Fx.Panel3 else Color.Transparent).clickable { onChange(i) }.padding(horizontal = 5.dp, vertical = 2.dp)) {
-                Text(s, color = if (i == value) Fx.Text else Fx.TextFaint, fontSize = 8.sp, fontWeight = FontWeight.Bold)
+    Row(Modifier.hwWell(4.dp).padding(1.5.dp)) {
+        listOf("A", "THRU", "B").forEachIndexed { i, t ->
+            val on = i == value
+            Box(Modifier.clip(RoundedCornerShape(3.dp)).background(if (on) Hw.G4 else Color.Transparent).clickable { onChange(i) }
+                .padding(horizontal = 6.dp, vertical = 2.dp), contentAlignment = Alignment.Center) {
+                Text(t, color = if (on) Hw.Orange else Hw.SilkDim, fontSize = 8.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
             }
         }
     }
@@ -970,45 +956,37 @@ private fun AssignSwitch(value: Int, onChange: (Int) -> Unit) {
 /** Vertical segmented meter, linear peak → dB (-48..+3). Reads [peak] in the draw phase only. */
 @Composable
 private fun Meter(peak: () -> Float, modifier: Modifier) {
-    Canvas(modifier) {
-        val p = peak()
-        val db = if (p > 1e-5f) 20f * log10(p) else -96f
-        val v = ((db + 48f) / 51f).coerceIn(0f, 1f)
-        val segs = 16
-        val gap = 2f
-        val sh = (size.height - gap * (segs - 1)) / segs
-        for (k in 0 until segs) {
-            val on = (k + 1) / segs.toFloat() <= v + 1e-3f
-            val c = when { k >= segs - 2 -> Fx.Red; k >= segs - 5 -> Fx.Amber; else -> DjColors.play }
-            val y = size.height - (k + 1) * sh - k * gap
-            drawRect(if (on) c else c.copy(alpha = 0.12f), Offset(0f, y), Size(size.width, sh))
-        }
-    }
+    HwMeter({ val p = peak(); val db = if (p > 1e-5f) 20f * log10(p) else -96f; ((db + 48f) / 51f).coerceIn(0f, 1f) }, modifier)
 }
 
 // ==================================================================================== small keys
 @Composable
 internal fun SmallKey(text: String, color: Color, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    Box(modifier.height(20.dp).clip(RoundedCornerShape(4.dp)).background(Fx.Panel3).border(1.dp, color.copy(alpha = 0.45f), RoundedCornerShape(4.dp))
-        .clickable(onClick = onClick).padding(horizontal = 6.dp), contentAlignment = Alignment.Center) {
-        Text(text, color = color, fontSize = 9.sp, fontWeight = FontWeight.Bold, maxLines = 1, textAlign = TextAlign.Center)
+    val src = remember { MutableInteractionSource() }
+    val pressed by src.collectIsPressedAsState()
+    Box(modifier.height(20.dp).hwKeyFace(color, on = false, pressed = pressed)
+        .clickable(interactionSource = src, indication = null, onClick = onClick).padding(horizontal = 6.dp), contentAlignment = Alignment.Center) {
+        Text(text, color = if (color == Fx.TextDim) Hw.Silk else color, fontSize = 9.sp, fontWeight = FontWeight.Bold, maxLines = 1, textAlign = TextAlign.Center)
     }
 }
 
 @Composable
 internal fun ToggleKey(text: String, on: Boolean, color: Color, modifier: Modifier = Modifier, small: Boolean = false, onClick: () -> Unit) {
-    Box(modifier.height(if (small) 16.dp else 20.dp).clip(RoundedCornerShape(4.dp)).background(if (on) color else Fx.Panel3)
-        .border(1.dp, color.copy(alpha = if (on) 1f else 0.45f), RoundedCornerShape(4.dp))
-        .clickable(onClick = onClick).padding(horizontal = if (small) 1.dp else 5.dp), contentAlignment = Alignment.Center) {
-        Text(text, color = if (on) Color.Black else color, fontSize = if (small) 6.5.sp else 9.sp, fontWeight = FontWeight.Bold, maxLines = 1,
+    val src = remember { MutableInteractionSource() }
+    val pressed by src.collectIsPressedAsState()
+    Box(modifier.height(if (small) 16.dp else 20.dp).hwKeyFace(color, on, pressed)
+        .clickable(interactionSource = src, indication = null, onClick = onClick).padding(horizontal = if (small) 1.dp else 5.dp), contentAlignment = Alignment.Center) {
+        Text(text, color = if (on) Color.White else Hw.Silk, fontSize = if (small) 6.5.sp else 9.sp, fontWeight = FontWeight.Bold, maxLines = 1,
             softWrap = false)
     }
 }
 
 @Composable
 private fun RoundKey(text: String, color: Color, size: Dp, fontSize: TextUnit = 8.sp, onDown: () -> Unit) {
-    PressKey(onDown = onDown, modifier = Modifier.size(size).clip(CircleShape).background(Fx.Panel3).border(1.5.dp, color.copy(alpha = 0.7f), CircleShape)) {
-        Text(text, color = color, fontSize = fontSize, fontWeight = FontWeight.Bold, maxLines = 1)
+    HwPress(onDown = onDown) { pressed ->
+        HwRoundButton(color, false, pressed, size) {
+            Text(text, color = color, fontSize = fontSize, fontWeight = FontWeight.Bold, maxLines = 1)
+        }
     }
 }
 

@@ -482,6 +482,22 @@ private fun TrackRow(
     }
 }
 
+internal const val INTENT_UNDECIDED = -1
+internal const val INTENT_LIST = 0
+internal const val INTENT_SWIPE = 1
+
+/**
+ * What a finger that moved ([dx], [dy]) from its touch-down means on a library row. Inside the touch slop it is still undecided.
+ * Past it, ONLY a clearly horizontal move to the right (at least twice as far in x as in y) is the swipe-to-load; everything else
+ * (vertical, the diagonal drift of a thumb scroll, to the left) belongs to the list. It used to be "dx past the slop = swipe",
+ * so a scroll that drifted right was taken as a swipe, which consumes the touch and froze the list until the finger lifted.
+ */
+internal fun rowIntent(dx: Float, dy: Float, slop: Float): Int {
+    val ax = abs(dx); val ay = abs(dy)
+    if (maxOf(ax, ay) <= slop) return INTENT_UNDECIDED
+    return if (dx > slop && ax >= ay * 2f) INTENT_SWIPE else INTENT_LIST
+}
+
 /**
  * One gesture detector for the whole row, so swipe, long-press drag and the list's own scroll never
  * fight: a move to the right before the long-press time is the swipe, holding still is the drag,
@@ -505,16 +521,18 @@ private fun rowGestures(
             if (down.isConsumed) return@awaitEachGesture  // a button of the row handled it
             val slop = vc.touchSlop
             // 0 = not ours (tap, vertical scroll), 1 = swipe to the right, null = held long enough
-            val first: Int? = withTimeoutOrNull(vc.longPressTimeoutMillis) {
+            // Long-press = a little longer than the system's, so a scroll that starts after a short pause is not taken for a drag.
+            val first: Int? = withTimeoutOrNull(vc.longPressTimeoutMillis + 200L) {
                 var r = 0
                 while (true) {
                     val ev = awaitPointerEvent()
                     val c = ev.changes.firstOrNull { it.id == down.id } ?: break
                     if (c.isConsumed || !c.pressed) break
                     val d = c.position - down.position
-                    if (abs(d.y) > slop && abs(d.y) >= abs(d.x)) break
-                    if (d.x < -slop) break
-                    if (d.x > slop) { r = 1; break }
+                    val intent = rowIntent(d.x, d.y, slop)
+                    if (intent == INTENT_UNDECIDED) continue
+                    r = if (intent == INTENT_SWIPE) 1 else 0
+                    break
                 }
                 r
             }

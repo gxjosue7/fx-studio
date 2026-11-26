@@ -2,7 +2,7 @@
 
 | Camada | Onde roda | Status | Resultado |
 |---|---|---|---|
-| Suíte DSP C++ (`native-tests/`): 60 efeitos, pads, 45 instrumentos, Drum Machine, Drum FX, disparos involuntários, DJ engine, análise de BPM, sync/quantize, sampler, gravação, key lock, autoteste | Host Linux x86-64 | ✅ executada | **4953 verificações, 0 falhas** |
+| Suíte DSP C++ (`native-tests/`): 60 efeitos, pads, 45 instrumentos, Drum Machine, Drum FX, disparos involuntários, DJ engine, análise de BPM, sync/quantize, sampler, gravação, key lock, autoteste | Host Linux x86-64 | ✅ executada | **5153 verificações, 0 falhas** (1.7.0: + segundo toque nos efeitos de parada) |
 | Testes JVM/Robolectric de estado/presets/regras/Drums/DJ (biblioteca, pastas, gestos)/Lab + telas (`app/src/test`) | JVM | ✅ executados | **163/163 aprovados** |
 | Renderização da UI com Robolectric (gráficos nativos), incluindo gestos | JVM | ✅ executados | telas renderizadas em `app/build/screenshots/` |
 | Compilação dos APKs debug e release (NDK, 3 ABIs) | Gradle | ✅ | gerados e verificados (assinatura, versão, funções JNI do DJ) |

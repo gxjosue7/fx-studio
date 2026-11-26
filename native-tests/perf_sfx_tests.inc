@@ -105,6 +105,73 @@ static void testBrakesAndSpins() {
     }
 }
 
+static void testCancelStoppingEffects() {
+    const float sr = 48000.0f;
+    // every effect that ends by stopping the deck: a second press while it runs brings the music back at full speed
+    const int ids[] = {kPfVinylBrake, kPfSlowBrake, kPfTurntableStop, kPfBrakeEcho, kPfSpinback, kPfSpinbackEcho, kPfReverseSpin, kPfStartStop};
+    for (int id : ids) {
+        std::unique_ptr<DjEngine> e(gridDeck());
+        e->command(0, D::kPerf, id, 1.0);
+        djtest::render(*e, (int)(0.25 * sr));
+        CHECK(e->deckState(0).motion == id, "effect %d running before the cancel", id);
+        e->command(0, D::kPerf, id, 1.0);  // second press
+        djtest::render(*e, (int)(0.5 * sr));
+        const double p1 = e->deckState(0).position;
+        Stereo s = djtest::render(*e, (int)(2.0 * sr));
+        CHECK(e->deckState(0).playing && e->deckState(0).motion < 0, "effect %d: still playing after the cancel", id);
+        CHECK(std::fabs((e->deckState(0).position - p1) - 2.0) < 0.02, "effect %d: back at normal speed (%.3f s of track in 2 s)", id, e->deckState(0).position - p1);
+        CHECK(djtest::tone(s.l, (size_t)(0.5 * sr), (size_t)(0.5 * sr) + 4800, 330.0f, sr) > 0.2, "effect %d: music audible again (%.3f)", id, djtest::tone(s.l, (size_t)(0.5 * sr), (size_t)(0.5 * sr) + 4800, 330.0f, sr));
+        Stereo s2 = djtest::render(*e, (int)(3.0 * sr));
+        CHECK(e->deckState(0).playing && drumtest::finite(s2), "effect %d: keeps playing (no late stop)", id);
+    }
+    {   // without the second press the same brake still ends stopped (the effect itself is unchanged)
+        std::unique_ptr<DjEngine> e(gridDeck());
+        e->command(0, D::kPerf, kPfVinylBrake, 1.0);
+        djtest::render(*e, (int)(2.0 * sr));
+        CHECK(!e->deckState(0).playing, "brake without a second press still stops");
+    }
+    // after the deck has STOPPED, the same pad brings the music back (it used to do nothing)
+    const int stoppers[] = {kPfVinylBrake, kPfQuickBrake, kPfSlowBrake, kPfBrakeEcho, kPfTurntableStop, kPfSpinback, kPfSpinbackEcho, kPfReverseSpin,
+                            kPfEchoOut, kPfDelayOut, kPfSpiralEcho, kPfReverbOut};
+    for (int id : stoppers) {
+        std::unique_ptr<DjEngine> e(gridDeck());
+        e->command(0, D::kPerf, id, 1.0);
+        djtest::render(*e, (int)(6.0 * sr));
+        CHECK(!e->deckState(0).playing, "effect %d: deck stopped by itself", id);
+        const double pStop = e->deckState(0).position;
+        e->command(0, D::kPerf, id, 1.0);  // press the pad again
+        Stereo s = djtest::render(*e, (int)(1.0 * sr));
+        CHECK(e->deckState(0).playing, "effect %d: second press after the stop starts the deck again", id);
+        CHECK(e->deckState(0).position > pStop + 0.5, "effect %d: the track advances again", id);
+        Stereo s2 = djtest::render(*e, (int)(1.0 * sr));
+        CHECK(djtest::tone(s2.l, 4800, 9600, 330.0f, sr) > 0.2, "effect %d: music audible at full level (%.3f)", id, djtest::tone(s2.l, 4800, 9600, 330.0f, sr));
+        CHECK(e->deckState(0).playing && e->deckState(0).motion < 0, "effect %d: plays on normally", id);
+    }
+    {   // a manual PLAY clears the memory: a later press of the pad does not restart a deck the user paused
+        std::unique_ptr<DjEngine> e(gridDeck());
+        e->command(0, D::kPerf, kPfVinylBrake, 1.0);
+        djtest::render(*e, (int)(2.0 * sr));
+        e->command(0, D::kPlay);
+        djtest::render(*e, 4800);
+        e->command(0, D::kPause);
+        djtest::render(*e, 4800);
+        e->command(0, D::kPerf, kPfVinylBrake, 1.0);
+        djtest::render(*e, (int)(0.5 * sr));
+        CHECK(!e->deckState(0).playing, "a deck paused by the user is not restarted by an old brake press");
+    }
+    // OUT effects: cancel inside the capture window = deck keeps playing
+    const int outs[] = {kPfEchoOut, kPfDelayOut, kPfSpiralEcho, kPfReverbOut};
+    for (int id : outs) {
+        std::unique_ptr<DjEngine> e(gridDeck());
+        e->command(0, D::kPerf, id, 1.0);
+        djtest::render(*e, 960);  // 20 ms into a ~125 ms window
+        e->command(0, D::kPerf, id, 1.0);
+        Stereo s = djtest::render(*e, (int)(3.0 * sr));
+        CHECK(e->deckState(0).playing, "OUT %d cancelled: deck still playing", id);
+        CHECK(djtest::tone(s.l, (size_t)(1.0 * sr), (size_t)(1.0 * sr) + 4800, 330.0f, sr) > 0.2, "OUT %d cancelled: music at full level (%.3f)", id, djtest::tone(s.l, (size_t)(1.0 * sr), (size_t)(1.0 * sr) + 4800, 330.0f, sr));
+    }
+}
+
 static void testOutTailsAndPost() {
     const float sr = 48000.0f;
     {   // echo out: the deck stops after 1/4 beat, the echo keeps ringing, then dies away

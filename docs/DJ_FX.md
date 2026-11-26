@@ -31,6 +31,8 @@ Configuração no painel **FX · SAMPLER**: abas **SOUND FX** (bancos, pads, son
 | Textura | Noise Sweep | riser de ruído de 4 tempos por cima, termina sozinho | 1 toque |
 | | Vinyl Noise | chiado + estalos | liga/desliga |
 
+Efeitos que **terminam parando o deck** (brakes, Turntable Stop, spinbacks, Reverse Spin, Start/Stop, Echo/Delay/Spiral/Reverb Out): **tocar de novo no mesmo pad** durante o efeito o **cancela** (volta ao normal) e, depois que o deck parou, **religa** a música.
+
 - **LATCH** (aba PERFORMANCE): os efeitos de segurar ficam ligados até tocar de novo.
 - Leitura em velocidade alta com o mesmo anti-aliasing do scratch; perto de parado o som some (sem "DC"); durante um efeito de movimento o deck não lidera nem segue o SYNC; "soltar" nunca é descartado (como ROLL/CUE).
 - Já existiam e continuam: ROLL/slip roll, REV/censor, os 74 efeitos dos slots (flanger, phaser, bitcrusher, distortion, lo-fi, vinyl, tape stop, stutter, beat repeat, ping pong…) e os 8 FX pads configuráveis por deck (1.4.1).

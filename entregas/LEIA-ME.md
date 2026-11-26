@@ -1,11 +1,17 @@
-# Entregas — FX Studio 1.5.2 (correção: fechava ao abrir) · Remix 1.5.1 · DJ FX 1.5.0
+# Entregas — FX Studio 1.7.0 (Android: redesign de controladora + correções) · PC 1.6.0
+
+## ⚠ Leia antes de instalar (assinatura mudou)
+
+Este ambiente de build é novo e gerou **outra chave debug**: certificado SHA-256 `4d8401e68c4c6322d9b3832655579c8d809daaa198865fba8da095ef178617f5` (as versões anteriores usavam `19a97603…`). Consequência: **o Android não instala a 1.7.0 por cima da 1.5.2** ("aplicativo não instalado / pacote conflita"). Para testar, desinstale o FX Studio antes (isso apaga a biblioteca do DJ, presets e kits salvos no app). A keystore original (CN=FX Studio) continua inexistente; uma chave definitiva guardada fora do repositório segue pendente (`docs/PROXIMA_SESSAO.md`). Os dois APKs abaixo têm a **mesma** chave e são assinados e instaláveis; as próximas versões feitas com esta mesma chave só instalam por cima se ela for preservada.
 
 | Arquivo | Bytes | SHA-256 |
 |---|---|---|
-| FX-Studio-debug.apk | 72589499 | 2988de5c86be20665ec42324bc5e00dea254b3a3eea5f4a774972d88059dfdab |
-| FX-Studio-release.apk | 10186040 | 3fd180e79c0f6257e32d4cc1f17510dbf408ef69803dc2ab2c51f95b44e7b104 |
+| FX-Studio-debug.apk | 72704187 | 114ec4d270fa6052a446a2937c1704e1210da50957fb6138279a80fee6ae742a |
+| FX-Studio-release.apk | 10218808 | 63cbf3d0550f19bb96ca5878566f72d1b5331b88fe878ae3c5b1c1cdcc4bab02 |
 
-- Versão 1.5.2 (versionCode 10), branch main.
+- **Novo na 1.7.0 (Android):** visual de **controladora profissional** no DJ Mode (jog com anel de LEDs e display central, knobs 3D, faders com escala, pads RGB, VU em segmentos, teclas físicas com LED) e nos componentes dos demais modos (paleta grafite + laranja). Detalhes em `docs/DJ.md` (seção 1.7.0). **SHIFT agora é trava** (um toque prende, outro solta). **Efeitos PERF que param o deck** (Vinyl/Quick/Slow Brake, Brake Echo, Turntable Stop, Spinback, Reverse Spin, Start/Stop e os *Out*): segundo toque durante o efeito cancela e a música volta; depois da parada, o mesmo pad religa o deck. **Biblioteca do DJ:** o scroll não trava mais quando o polegar desvia para a direita.
+- Testado no computador: 5153 verificações nativas, 177 testes JVM/Robolectric (incl. `DjUiTest` em paisagem), renderização visual da tela do DJ em vários tamanhos. **Não validado no aparelho** (Redmi Note 13 4G + JBL/Spotify): aparência real, toque nos pads/jog/faders, fluidez e os efeitos de parada precisam ser conferidos no celular.
+- Versão 1.5.2 (anterior) (versionCode 10), branch main.
 - **Corrigido na 1.5.2:** a 1.5.0/1.5.1 fechava ao abrir no celular (`NullPointerException` na inicialização: o banco de Sound FX gerava os sons antes de o estado do motor existir). Atualiza por cima da 1.5.x sem perder dados.
 - **Novo na 1.5.1 (Estúdio › REMIX):** a separação começa sozinha ao abrir a faixa; Vocal/Bateria/Baixo avisam até os stems ficarem prontos (antes ficavam mudos, sem efeito); separador novo (HPSS em dois estágios + planura espectral): no teste com voz realista, silenciar o VOCAL agora remove 5,3 dB da voz (antes 0,6 dB) e a BATERIA 2,9 dB (antes −1,0 dB). Stems antigos são refeitos. Sem IA a voz cai, mas não some — detalhes e benchmark em `docs/REMIX.md`. Testado no computador; não ouvido no aparelho.
 - **Novo na 1.5.0:** modo de pads **PERF** (28 efeitos de performance por deck: brakes, backspin, spinback, rewind, pitch drop, echo out, gate, sweeps…) e **SFX** (16 pads de sons por cima da música — 74 sons sintetizados pelo app em bancos FUNK SUBMUNDO, MANDELÃO, FUNK 150, FUNK RAVE, TRANSITIONS, DJ SIGNATURE FX, SIRENS & IMPACTS, PERSONAL SOUNDS; importação). Painéis SOUND FX e PERFORMANCE em FX · SAMPLER. Detalhes em `docs/DJ_FX.md`. Testado no computador (5036 verificações nativas, 171 testes JVM); não validado no aparelho.

@@ -5,7 +5,7 @@ Duas decks independentes com músicas do celular, BPM automático com grade de b
 ![DJ Mode](screenshots/30-dj-mode.png)
 
 Organização funcional de uma controladora de dois canais (referência: Pioneer DDJ-1000), com a identidade visual do FX Studio:
-- **Deck:** jog no centro com display (BPM, pitch, tempo decorrido/restante); IN/OUT/loop e beat jump no alto; SHIFT, CUE e PLAY embaixo à esquerda; 8 pads de performance com 6 modos; SYNC, MASTER e tempo fader à direita.
+- **Deck:** jog no centro com display (BPM, pitch, tempo decorrido/restante); IN/OUT/loop e beat jump no alto; SHIFT (**trava**: um toque prende, o próximo solta), CUE e PLAY embaixo à esquerda; 8 pads de performance com 6 modos; SYNC, MASTER e tempo fader à direita.
 - **Mixer:** TRIM/HI/MID/LOW/FILTER, VU, faders, MASTER, nível do SAMPLER, curva e assign A/THRU/B, crossfader.
 - **Topo:** SAIR, faixas e BPM, estado do motor, **Q** (quantize), **● REC**, **FX · SAMPLER** e **BIBLIOTECA**.
 
@@ -216,6 +216,23 @@ Muda o andamento sem mudar o tom. Botão **KEY** em cada deck; vale também com 
 - **Formatos protegidos (DRM)** e faixas de streaming (Spotify) não podem ser carregados nos decks.
 - **Bluetooth** soma a própria latência (150–250 ms típicos) a tudo que sai do celular, inclusive scratch e CUE.
 
+
+## 1.7.0: visual de controladora (mobile)
+
+Redesign **visual** do DJ Mode (a lógica e o motor de áudio não mudaram): a tela passa a parecer uma controladora profissional compacta (referência: Pioneer DDJ).
+
+- **Biblioteca de componentes** em `ui/components/Hardware.kt` (compartilhada com o desktop, desenhada em `Canvas`, sem imagens): `Hw` (paleta: preto/grafite, aço, laranja, verde), `hwPlate` (placa grafite com bisel, textura e parafusos), `hwWell` (cavidade para displays e trilhos), `hwKeyFace` (botão físico: afunda ao pressionar, LED na borda), `HwRoundButton` (PLAY/CUE: aro de metal com anel luminoso), `HwPad` (pad RGB com relevo, contorno, brilho ao acender e flash ao tocar), `HwKnob` (knob 3D: base emborrachada recartilhada, tampa de metal escovado, marcas acesas ao redor, anel de brilho ao girar), faders (`drawFaderSlotV`/`drawFaderCapV`/`drawFaderCapH`: trilho, escala, tampa com ranhuras e traço luminoso), `HwMeter` (VU em segmentos verde/âmbar/vermelho com halo) e o jog (`hwJogBase` estático em cache + `drawJogLive` dinâmico).
+- **Jog wheel:** carcaça de metal, anel de LEDs (72 segmentos, acesos até o **progresso real da faixa**, com cabeça brilhante), prato emborrachado com sulcos, serrilha e reflexo, marcador que gira com a posição do disco, anel de toque ao arrastar, e **display central** (BPM, ▶/❚❚, pitch/SYNC, tempo decorrido e restante) com arco de progresso.
+- **Mixer:** knobs 3D (TRIM, HI/MID/LOW, FILTER, MASTER, SAMPLER) com tamanho proporcional à altura, faders de canal com escala, crossfader com régua A/B, VU dos canais e do master **com os níveis reais** (nada é inventado para animar), chave de assign A/THRU/B.
+- **Pads e teclas:** pads maiores (34 dp), contorno RGB, brilho pelo estado real (cue gravado, loop ativo, efeito ligado, sample tocando) e flash ao toque; teclas com LED (SYNC, KEY, Q, MASTER, PFL, SHIFT, abas de modo).
+- Paleta do app: grafite + laranja (`Fx.Orange`); barra de navegação, `Knob`, `GlowButton` e `Panel` dos outros modos usam os mesmos materiais.
+- **Teste visual (computador):** `desktop/src/test/.../DjScreenshotTest.kt` desenha a tela real fora da janela em vários tamanhos (celular e desktop) e salva PNGs em `desktop/build/screenshots/`. O `DjUiTest` (Robolectric) continua a testar os controles em paisagem. **Não** substitui olhar no Redmi.
+
+### Comportamento corrigido junto (1.7.0)
+
+- **SHIFT é uma trava:** um toque prende, outro solta (antes era preciso segurar o dedo).
+- **Efeitos que param o deck** (Vinyl/Quick/Slow Brake, Brake Echo, Turntable Stop, Spinback, Spinback Echo, Reverse Spin, Start/Stop e os quatro *Out*): antes um segundo toque no pad **reiniciava** o efeito (o deck sempre acabava parado) e, depois da parada, o pad não fazia nada. Agora: **segundo toque durante a frenagem cancela** e a música volta à velocidade normal em ~0,22 s (nos *Out*, dentro da janela de captura o deck segue tocando e o eco já capturado termina sozinho); **segundo toque depois que o deck parou religa** a música (partida com rampa de ~0,35 s). Só vale para o mesmo pad e enquanto o deck não foi mexido; um PLAY/PAUSE manual esquece a parada. Testado no motor (`perf: second press cancels a stopping effect`).
+- **Biblioteca (scroll):** deslizar para a direita só vira "carregar no deck" se o movimento for claramente horizontal (≥ 2× mais em x que em y); a deriva diagonal de um scroll com o polegar fica com a lista (antes travava a lista até soltar o dedo). Pressão longa para arrastar: 200 ms a mais que a do sistema.
 
 ## 1.4.0: pré-escuta, MIDI, tom e loops
 

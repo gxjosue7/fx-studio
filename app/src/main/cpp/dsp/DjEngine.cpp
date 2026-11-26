@@ -122,10 +122,15 @@ struct DjEngine::Deck {
     double mT = 0.0, mDur = 1.0;     // elapsed / nominal duration (output samples)
     double mFrom = 1.0, mRate = 1.0; // speed when it started, current multiplier
     bool mHeld = false, mOwnsSlip = false;
+    bool mResume = false;       // a second press cancelled a stopping effect: ramp back to full speed
+    double mResumeFrom = 1.0;   // speed ratio at the moment of the cancel
+    int lastStopId = -1;        // the stopping effect that left this deck paused (a second press of its pad restarts the music)
+    double lastStopPos = 0.0;   // where it stopped (frames): the restart only counts while the deck has not moved since
     double mBeat = 0.5;              // seconds per beat when it started
     TailFx tailFx;
     PerfPost post;
     int outRemain = 0, outLen = 1;   // *_OUT: capture window (samples) before the deck stops
+    int outId = -1;                  // which *_OUT effect is running
     float tailIn = 0.0f, dryGain = 1.0f;
     float pubDummy = 0.0f;
     std::atomic<int> pubMotion{-1}, pubPost{0}, pubTail{0};
@@ -456,7 +461,7 @@ void DjEngine::jumpTo(Deck& d, double frame) {
 void DjEngine::handle(Deck& d, const Event& e) {
     const double tsr = d.track ? d.track->sampleRate() : sr_;
     switch (e.cmd) {
-        case kPlay: if (d.track) { d.playing = true; d.cuePreview = false; } break;
+        case kPlay: if (d.track) { d.playing = true; d.cuePreview = false; d.lastStopId = -1; } break;
         case kRollStart: {
             if (!d.track) break;
             const double beats = e.value > 0.0 ? e.value : 1.0;
@@ -615,14 +620,43 @@ double DjEngine::beatSeconds(const Deck& d) const {
 void DjEngine::startPerf(Deck& d, int id, bool on) {
     if (id < 0 || id >= kPfCount) return;
     const double pos = d.slipActive ? d.slipPos : d.pos;
+    // A stopping effect left the deck paused and the same pad is pressed again: the music comes back (motor-style ramp up).
+    // It used to be ignored (the deck was not playing), so after a brake the pad could not bring the music back.
+    if (on && d.track && !d.playing && d.lastStopId == id && id != kPfStartStop && !d.cuePreview &&
+        std::fabs(d.pos - d.lastStopPos) < 0.05 * d.track->sampleRate()) {
+        if (d.motion >= 0) endMotion(d);
+        d.lastStopId = -1;
+        d.outRemain = 0;
+        d.tailIn = 0.0f;
+        d.dryGain = 1.0f;
+        d.playing = true;
+        d.cuePreview = false;
+        d.playGain = 1.0f;
+        d.motion = id;
+        d.mResume = true;
+        d.mResumeFrom = 0.0;
+        d.mT = 0.0;
+        d.mDur = 0.35 * sr_;
+        d.mHeld = false;
+        d.mOwnsSlip = false;
+        d.needSnap = true;
+        return;
+    }
     if (perfIsPost(id)) {
         d.post.set(id, on, hasGrid(d) ? beatAt(d, pos) : 0.0);
         return;
     }
     if (perfIsOut(id)) {
+        if (on && d.outRemain > 0) {
+            // second press during the capture window = cancel: the deck keeps playing, the echo / reverb already captured rings out
+            d.outRemain = 0;
+            d.tailIn = 0.0f;
+            return;
+        }
         if (!on || !d.track || !d.playing || d.cuePreview) return;
         const int mode = id == kPfEchoOut ? TailFx::kEcho : id == kPfDelayOut ? TailFx::kPingPong : id == kPfSpiralEcho ? TailFx::kSpiral : TailFx::kReverb;
         d.tailFx.start(mode, beatSeconds(d));
+        d.outId = id;
         d.outLen = d.outRemain = std::max(64, (int)(beatSeconds(d) * (id == kPfReverbOut ? 0.5 : 0.25) * sr_));
         d.tailIn = 1.0f;
         return;
@@ -643,6 +677,19 @@ void DjEngine::startPerf(Deck& d, int id, bool on) {
         return;
     }
     if (!d.track) return;
+    // Effects that end by stopping the deck (brakes, turntable stop, power off, spinbacks, reverse spin): pressing the same
+    // pad again while it runs CANCELS the stop and brings the record back to full speed (it used to restart the effect,
+    // so the deck always ended up stopped).
+    if (d.motion == id && !d.mResume && d.mFrom > 0.5 && d.playing &&
+        (id == kPfVinylBrake || id == kPfQuickBrake || id == kPfSlowBrake || id == kPfBrakeEcho || id == kPfTurntableStop ||
+         id == kPfStartStop || id == kPfSpinback || id == kPfSpinbackEcho || id == kPfReverseSpin)) {
+        d.mResume = true;
+        d.mResumeFrom = d.mRate;
+        d.mT = 0.0;
+        d.mDur = 0.22 * sr_;
+        if (id == kPfBrakeEcho || id == kPfSpinback || id == kPfSpinbackEcho) d.tailIn = 0.0f;  // stop feeding the tail; it rings out
+        return;
+    }
     const bool startFromStop = id == kPfStartStop && (!d.playing || d.cuePreview);
     if (!startFromStop && (!d.playing || d.cuePreview || d.scratching)) return;
     if (d.motion >= 0) endMotion(d);
@@ -675,6 +722,7 @@ void DjEngine::startPerf(Deck& d, int id, bool on) {
     // effects that come back to the music in time keep the track running underneath (slip)
     const bool slip = id == kPfBrakeHold || id == kPfBackspin || id == kPfPitchDrop || id == kPfPitchRise || id == kPfScratch;
     d.mOwnsSlip = false;
+    d.mResume = false;
     if (slip && !d.slipActive) { d.slipActive = true; d.slipPos = d.pos; d.mOwnsSlip = true; }
     if (id == kPfBrakeEcho || id == kPfSpinbackEcho) { d.tailFx.start(TailFx::kEcho, d.mBeat); d.tailIn = 1.0f; }
     if (id == kPfSpinback) { d.tailFx.start(TailFx::kReverb, d.mBeat); d.tailIn = 1.0f; }
@@ -687,12 +735,22 @@ void DjEngine::endMotion(Deck& d) {
         // resolved by the caller (jump) or abandoned (pause): the track position stays where the motion left it
     }
     d.mOwnsSlip = false;
+    d.mResume = false;
     d.motion = -1;
     d.mRate = 1.0;
     d.needSnap = true;
 }
 
 double DjEngine::motionStep(Deck& d) {
+    if (d.mResume) {  // cancelled stop: smooth return from the current speed (it may be backwards) to normal
+        const double uu = std::min(1.0, d.mT / std::max(1.0, d.mDur));
+        const double sm = uu * uu * (3.0 - 2.0 * uu);
+        const double rr = d.mResumeFrom + (1.0 - d.mResumeFrom) * sm;
+        d.mRate = rr;
+        d.mT += 1.0;
+        if (uu >= 1.0) endMotion(d);
+        return rr;
+    }
     const double u = d.mT / std::max(1.0, d.mDur);
     const double uc = std::min(1.0, u);
     double r = 1.0;
@@ -736,10 +794,13 @@ double DjEngine::motionStep(Deck& d) {
     d.mT += 1.0;
     if (end != kNone) {
         const bool owned = d.mOwnsSlip;
+        const int endedId = d.motion;
         endMotion(d);
         if (end == kPause) {
             d.playing = false;
             d.playGain = 0.0f;
+            d.lastStopId = endedId;
+            d.lastStopPos = d.pos;
             if (owned && d.slipActive && !d.rolling && !d.censor) d.slipActive = false;
         } else if (end == kSlip) {
             if (d.slipActive && !d.rolling && !d.censor) { d.slipActive = false; jumpTo(d, d.slipPos); }
@@ -943,9 +1004,11 @@ void DjEngine::processBlock(float* outL, float* outR, int n, float* cueL, float*
             if (d.outRemain > 0) {  // *_OUT: dry fades over the capture window, then the deck stops
                 d.outRemain -= n;
                 d.dryGain = std::max(0.0f, (float)d.outRemain / (float)d.outLen);
-                if (d.outRemain <= 0) { d.tailIn = 0.0f; d.playing = false; d.cuePreview = false; d.outRemain = 0; }
+                if (d.outRemain <= 0) { d.tailIn = 0.0f; d.playing = false; d.cuePreview = false; d.outRemain = 0; d.lastStopId = d.outId; d.lastStopPos = d.pos; }
             } else if (d.dryGain < 1.0f && !d.playing && d.playGain <= 0.0f) {
                 d.dryGain = 1.0f;  // the next PLAY sounds normal
+            } else if (d.dryGain < 1.0f && d.playing) {
+                d.dryGain = std::min(1.0f, d.dryGain + (float)n / (0.04f * (float)sr_));  // an OUT cancelled by a second press: dry comes back in 40 ms
             }
             if (d.tailFx.active() || d.tailIn > 0.0f) {
                 float tl[kMaxBlock] = {}, tr[kMaxBlock] = {};

@@ -423,6 +423,26 @@ class DjUiTest {
         assertEquals(listOf("trigger:0:1.0", "release:0"), drums.calls.filter { it.startsWith("trigger") || it.startsWith("release") })
     }
 
+    /** SHIFT is a latch: one tap holds it (no finger kept on it), the next tap releases it. */
+    @Test fun shiftIsALatchTapOnTapOff() {
+        val g = graph(tracks)
+        engineRunning()
+        render(g)
+        loadBoth(g)
+        bridge.commands.clear()
+        compose.onNodeWithTag("dj_pad_0_0").performTouchInput { down(center); up() }  // no SHIFT: sets the hot cue
+        assertEquals(1, bridge.commands.count { it.second == DjCmd.HOT_SET })
+        compose.onNodeWithTag("dj_shift_0").performClick()  // latched on
+        compose.onNodeWithTag("dj_pad_0_0").performTouchInput { down(center); up() }
+        compose.onNodeWithTag("dj_pad_0_0").performTouchInput { down(center); up() }  // still shifted: deletes again
+        assertEquals("SHIFT stays on after the tap", 2, bridge.commands.count { it.second == DjCmd.HOT_DELETE })
+        compose.onNodeWithTag("dj_shift_0").performClick()  // latched off
+        bridge.commands.clear()
+        compose.onNodeWithTag("dj_pad_0_0").performTouchInput { down(center); up() }
+        assertEquals(0, bridge.commands.count { it.second == DjCmd.HOT_DELETE })
+        assertEquals(1, bridge.commands.count { it.second == DjCmd.HOT_SET || it.second == DjCmd.HOT_JUMP })
+    }
+
     @Test fun samplerPadsNeverFireWithoutATouch() {
         val g = graph(tracks)
         engineRunning()

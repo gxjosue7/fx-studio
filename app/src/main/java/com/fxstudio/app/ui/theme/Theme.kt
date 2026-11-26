@@ -12,14 +12,16 @@ import androidx.compose.ui.unit.sp
 import com.fxstudio.app.engine.FxCategory
 
 object Fx {
-    val Bg = Color(0xFF07080B)
-    val Panel = Color(0xFF101218)
-    val Panel2 = Color(0xFF171A22)
-    val Panel3 = Color(0xFF1F2330)
-    val Line = Color(0xFF2A2F3D)
+    val Bg = Color(0xFF07080A)
+    val Panel = Color(0xFF111316)
+    val Panel2 = Color(0xFF181B1F)
+    val Panel3 = Color(0xFF22262C)
+    val Line = Color(0xFF2D323A)
     val Text = Color(0xFFE8EAF0)
     val TextDim = Color(0xFF8B91A3)
     val TextFaint = Color(0xFF5A6072)
+    /** Controller accent (knob pointers, selected keys, tabs): the orange of the hardware. */
+    val Orange = Color(0xFFFF8A1F)
     val Electric = Color(0xFF2F7BFF)
     val Cyan = Color(0xFF38D9FF)
     val Violet = Color(0xFF8B5CF6)
