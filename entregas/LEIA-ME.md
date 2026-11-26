@@ -44,8 +44,8 @@ Nada desta versão foi validado no Redmi Note 13 4G nesta sessão (não há apar
 
 | Arquivo | Bytes | SHA-256 |
 |---|---|---|
-| FX-Studio-pc.msi | 100503616 | 4f0b6bd0969f697e50c110af3708a027c12d3e36e40a74e7b71e80b9ba021e2a |
-| FX-Studio-pc-portatil.zip | 99962794 | bf9b7f94070a49867bcd2e9804eeb11a3806b6e018a2e94f80f598f1eeda392e |
+| FX-Studio-pc.msi | 100548672 | 6377efaa9fc9affbf2533c8348b9542e5bdca85f193c0acbf0cb5c00e939b342 |
+| FX-Studio-pc-portatil.zip | 100009514 | 68789ce2bb9b7a123bb4efa1d1e6278d524846c38f3c60a6ac3a8f09b8473f22 |
 
 - **FX-Studio-pc.msi**: instalador (Windows 10/11, 64 bits). **FX-Studio-pc-portatil.zip**: sem instalar, extrair e abrir `FX Studio.exe`.
 - Abas DJ, Biblioteca e Estúdio (mesmo motor do celular). Áudio pelo WASAPI; faixas WAV, MP3 e FLAC; MIDI USB (conecte antes de abrir o app).
