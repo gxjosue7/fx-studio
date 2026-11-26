@@ -40,12 +40,12 @@ Os dois APKs são **assinados e instaláveis**, com a mesma chave: a chave debug
 Nada desta versão foi validado no Redmi Note 13 4G nesta sessão (não há aparelho no ambiente). Roteiro: `docs/VALIDACAO_REDMI.md`.
 
 <!-- pc:inicio -->
-## PC (Windows) — FX Studio Desktop 1.6.0
+## PC (Windows) — FX Studio Desktop 1.7.0
 
 | Arquivo | Bytes | SHA-256 |
 |---|---|---|
-| FX-Studio-pc.msi | 100548672 | 6377efaa9fc9affbf2533c8348b9542e5bdca85f193c0acbf0cb5c00e939b342 |
-| FX-Studio-pc-portatil.zip | 100009514 | 68789ce2bb9b7a123bb4efa1d1e6278d524846c38f3c60a6ac3a8f09b8473f22 |
+| FX-Studio-pc.msi | 100556864 | 4a5887b70e81597327a2a673e8ff6c82d958dcde329efa07e213dbfe12307748 |
+| FX-Studio-pc-portatil.zip | 100017099 | 00f74ce1b93bf4c0e2f6f84975a600b185293db351a4fee48a054ef482f9691f |
 
 - **FX-Studio-pc.msi**: instalador (Windows 10/11, 64 bits). **FX-Studio-pc-portatil.zip**: sem instalar, extrair e abrir `FX Studio.exe`.
 - Abas DJ, Biblioteca e Estúdio (mesmo motor do celular). Áudio pelo WASAPI; faixas WAV, MP3 e FLAC; MIDI USB (conecte antes de abrir o app).
