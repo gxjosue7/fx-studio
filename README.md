@@ -1,5 +1,13 @@
 # FX Studio
 
+> ## ⚠️ Projeto 100% *vibecodado* / 100% vibe-coded
+>
+> **Todo o código deste repositório foi escrito por inteligência artificial (Claude Code, da Anthropic)** a partir de instruções do autor, que idealiza, pede os ajustes e testa no aparelho. **Não houve revisão linha a linha por um humano.** Pode haver bugs, e partes foram testadas só no computador (os relatórios dizem o que foi validado no celular e o que não foi). Use por sua conta e risco; leia o código antes de confiar nele.
+>
+> *All the code in this repository was written by AI (Claude Code by Anthropic) from the author's instructions; the author designs, requests changes and tests on a real device. It has not been reviewed line by line by a human. Use at your own risk.*
+>
+> Licença: [MIT](LICENSE) · Avisos de terceiros: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) · Downloads: página de **Releases** (PC) e pasta `entregas/` (APKs).
+
 Processador de efeitos de áudio em tempo real para Android (Kotlin + Jetpack Compose + C++/Oboe), com **60 efeitos DSP reais**, controle individual, combinação simultânea em cadeia configurável, modos **Toggle/Hold**, presets e um **laboratório de validação** para medir no aparelho o que realmente chega à caixa Bluetooth.
 
 O **Modo Independente** (padrão) toca os sons do próprio FX Studio por cima de qualquer música, pela mesma saída: **FX Pads** (fontes sintetizadas + efeitos), **Drum Pads** (45 instrumentos sintetizados), **Drum Machine** (sequenciador de 16/32 passos) e **Kits** (12 de gênero + todos os instrumentos), com **22 Drum FX** e efeitos rítmicos. Não captura nem altera o Spotify. Ver [`docs/DRUMS.md`](docs/DRUMS.md).

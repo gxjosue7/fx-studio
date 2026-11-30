@@ -16,3 +16,6 @@
 /entregas/*.apk
 /entregas/assinatura/
 /.kotlin/
+/entregas/*.msi
+/entregas/*.zip
+/build-dll/

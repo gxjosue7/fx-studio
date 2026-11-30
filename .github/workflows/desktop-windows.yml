@@ -13,6 +13,19 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: "21" }
+      - name: Compilar a fxstudio.dll (MinGW do próprio runner)
+        id: dll
+        continue-on-error: true  # se falhar, vale a DLL versionada (fallback) e o LEIA-ME avisa
+        shell: bash
+        run: |
+          set -e
+          export PATH="/c/mingw64/bin:/c/ProgramData/mingw64/mingw64/bin:$PATH"
+          g++ --version | head -1
+          cmake -S desktop/native -B build-dll -G "MinGW Makefiles" -DCMAKE_BUILD_TYPE=Release \
+            -DJNI_INCLUDE="$JAVA_HOME/include" -DJNI_INCLUDE_MD="$JAVA_HOME/include/win32"
+          cmake --build build-dll -j4
+          cp build-dll/fxstudio.dll desktop/resources/windows-x64/fxstudio.dll
+          ls -l desktop/resources/windows-x64/fxstudio.dll
       - name: Testes do desktop (motor real, dispositivo null)
         id: testes
         continue-on-error: true  # a entrega sai mesmo assim; o resultado vai para o LEIA-ME
@@ -28,44 +41,47 @@ jobs:
       - name: Zip portátil
         shell: pwsh
         run: Compress-Archive -Path "desktop/build/compose/binaries/main/app/FX Studio" -DestinationPath FXStudio-Windows-portatil.zip
-      - name: Entregar em entregas/ (nome + pc) com bytes e SHA-256
+      - name: Hashes no LEIA-ME (os binários vão só para a Release, não para o Git)
         shell: pwsh
         run: |
           $testes = if ("${{ steps.testes.outcome }}" -eq "success") { "todos aprovados" } else { "houve falha (ver o run no GitHub Actions)" }
+          $dll = if ("${{ steps.dll.outcome }}" -eq "success") { "compilada neste run (MinGW do runner)" } else { "NÃO compilada neste run: usada a DLL versionada (pode estar desatualizada)" }
           $msi = Get-ChildItem desktop/build/compose/binaries/main/msi/*.msi | Select-Object -First 1
-          Copy-Item $msi.FullName entregas/FX-Studio-pc.msi -Force
-          Copy-Item FXStudio-Windows-portatil.zip entregas/FX-Studio-pc-portatil.zip -Force
-          $rows = foreach ($f in "FX-Studio-pc.msi","FX-Studio-pc-portatil.zip") {
-            $i = Get-Item "entregas/$f"; $h = (Get-FileHash $i.FullName -Algorithm SHA256).Hash.ToLower()
-            "| $f | $($i.Length) | $h |"
+          Copy-Item $msi.FullName FX-Studio-pc.msi -Force
+          $rows = foreach ($f in "FX-Studio-pc.msi","FXStudio-Windows-portatil.zip") {
+            $i = Get-Item $f; $h = (Get-FileHash $i.FullName -Algorithm SHA256).Hash.ToLower()
+            $n = if ($f -eq "FXStudio-Windows-portatil.zip") { "FX-Studio-pc-portatil.zip" } else { $f }
+            "| $n | $($i.Length) | $h |"
           }
+          Move-Item FXStudio-Windows-portatil.zip FX-Studio-pc-portatil.zip -Force
           $md = Get-Content entregas/LEIA-ME.md -Raw -Encoding UTF8
           $md = [regex]::Replace($md, "(?s)\r?\n<!-- pc:inicio -->.*?<!-- pc:fim -->\r?\n", "`n")
           $sec = @("", "<!-- pc:inicio -->", "## PC (Windows) — FX Studio Desktop 1.7.1", "",
             "| Arquivo | Bytes | SHA-256 |", "|---|---|---|") + $rows + @("",
+            "- **Download:** na página de **Releases** do repositório (tag ``desktop-v1.7.1``); os binários do PC não ficam mais no Git (passavam de 95 MiB, perto do limite de 100 MiB do GitHub).",
             "- **FX-Studio-pc.msi**: instalador (Windows 10/11, 64 bits). **FX-Studio-pc-portatil.zip**: sem instalar, extrair e abrir ``FX Studio.exe``.",
             "- Abas DJ, Biblioteca e Estúdio (mesmo motor do celular). Áudio pelo WASAPI; faixas WAV, MP3 e FLAC; MIDI USB (conecte antes de abrir o app).",
-            "- Gerado automaticamente pelo GitHub Actions (Windows). Testes automáticos no Windows: **$testes**. Não validado fisicamente num PC.",
+            "- fxstudio.dll: **$dll**. Testes automáticos no Windows: **$testes**. Não validado fisicamente num PC.",
             "<!-- pc:fim -->", "")
           ($md.TrimEnd() + "`n" + ($sec -join "`n")) | Set-Content entregas/LEIA-ME.md -Encoding UTF8
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add entregas/FX-Studio-pc.msi entregas/FX-Studio-pc-portatil.zip entregas/LEIA-ME.md
-          git commit -m "Entregas: FX Studio PC (Windows) 1.7.1"
+          git add entregas/LEIA-ME.md
+          git commit -m "Entregas: hashes do FX Studio PC (Windows) 1.7.1" || echo "nada a commitar"
           git pull --rebase origin main
           git push origin HEAD:main
       - uses: actions/upload-artifact@v4
         with:
           name: FXStudio-Windows
           path: |
-            desktop/build/compose/binaries/main/msi/*.msi
-            FXStudio-Windows-portatil.zip
+            FX-Studio-pc.msi
+            FX-Studio-pc-portatil.zip
       - name: Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: desktop-v1.7.1
           name: FX Studio Desktop 1.7.1 (Windows)
-          body: "FX Studio para Windows: DJ Mode, Biblioteca e Estúdio. Instalador MSI ou zip portátil (abrir FX Studio.exe)."
+          body: "FX Studio para Windows: DJ Mode, Biblioteca e Estúdio. Instalador MSI ou zip portátil (abrir FX Studio.exe). SHA-256 em entregas/LEIA-ME.md."
           files: |
-            entregas/FX-Studio-pc.msi
-            entregas/FX-Studio-pc-portatil.zip
+            FX-Studio-pc.msi
+            FX-Studio-pc-portatil.zip
