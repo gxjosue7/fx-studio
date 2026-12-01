@@ -1,0 +1,27 @@
+name: FX Studio Android (Release dos APKs)
+# Publica os APKs de entregas/ numa Release (tag android-v<versionName>). Os APKs são assinados localmente (a chave não está no repositório),
+# por isso este workflow só publica o que já está em entregas/; ele não compila o app.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ["entregas/FX-Studio-release.apk", "entregas/FX-Studio-debug.apk"]
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Versão do app
+        id: v
+        run: echo "ver=$(grep -m1 'versionName' app/build.gradle.kts | sed 's/.*"\(.*\)".*/\1/')" >> "$GITHUB_OUTPUT"
+      - name: Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: android-v${{ steps.v.outputs.ver }}
+          name: FX Studio ${{ steps.v.outputs.ver }} (Android)
+          body: "APKs do Android (release e debug), assinados com a mesma chave da 1.7.0: instalam por cima. SHA-256 em entregas/LEIA-ME.md. Testado no computador; validação no aparelho é do autor."
+          files: |
+            entregas/FX-Studio-release.apk
+            entregas/FX-Studio-debug.apk
