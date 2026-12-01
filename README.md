@@ -6,7 +6,7 @@
 >
 > *All the code in this repository was written by AI (Claude Code by Anthropic) from the author's instructions; the author designs, requests changes and tests on a real device. It has not been reviewed line by line by a human. Use at your own risk.*
 >
-> Licença: [MIT](LICENSE) · Avisos de terceiros: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) · Downloads (APK e MSI): página de **Releases**.
+> Licença: [MIT](LICENSE) · Avisos de terceiros: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) · Downloads (APK e MSI): **página do projeto** (GitHub Pages, pasta `site/`) e página de **Releases**.
 
 Processador de efeitos de áudio em tempo real para Android (Kotlin + Jetpack Compose + C++/Oboe), com **60 efeitos DSP reais**, controle individual, combinação simultânea em cadeia configurável, modos **Toggle/Hold**, presets e um **laboratório de validação** para medir no aparelho o que realmente chega à caixa Bluetooth.
 

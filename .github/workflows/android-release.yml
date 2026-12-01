@@ -5,9 +5,12 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ["entregas/FX-Studio-release.apk"]
+    paths: ["entregas/FX-Studio-android.apk"]
 permissions:
   contents: write
+concurrency:
+  group: release-v
+  cancel-in-progress: false  # os dois workflows publicam na MESMA Release (v<versão>): um de cada vez
 jobs:
   release:
     runs-on: ubuntu-latest
@@ -19,7 +22,8 @@ jobs:
       - name: Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: android-v${{ steps.v.outputs.ver }}
-          name: FX Studio ${{ steps.v.outputs.ver }} (Android)
+          tag_name: v${{ steps.v.outputs.ver }}
+          name: FX Studio ${{ steps.v.outputs.ver }}
+          append_body: true
           body: "APK do Android (release), assinados com a mesma chave da 1.7.0: instalam por cima. SHA-256 em entregas/LEIA-ME.md. Testado no computador; validação no aparelho é do autor."
-          files: entregas/FX-Studio-release.apk
+          files: entregas/FX-Studio-android.apk
