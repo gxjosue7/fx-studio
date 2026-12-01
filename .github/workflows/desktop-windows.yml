@@ -6,9 +6,6 @@ on:
   workflow_dispatch:
 permissions:
   contents: write
-concurrency:
-  group: release-v
-  cancel-in-progress: false  # os dois workflows publicam na MESMA Release (v<versão>): um de cada vez
 jobs:
   windows:
     runs-on: windows-latest
@@ -16,6 +13,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: "21" }
+      - uses: gradle/actions/setup-gradle@v4   # cache do Gradle entre runs (dependências e build cache)
       - name: Compilar a fxstudio.dll (MinGW do próprio runner)
         id: dll
         continue-on-error: true  # se falhar, vale a DLL versionada (fallback) e o LEIA-ME avisa
@@ -32,7 +30,7 @@ jobs:
       - name: Testes do desktop (motor real, dispositivo null)
         id: testes
         continue-on-error: true  # a entrega sai mesmo assim; o resultado vai para o LEIA-ME
-        run: ./gradlew.bat -p desktop test --no-daemon
+        run: ./gradlew.bat -p desktop test --build-cache
       - name: Relatório dos testes (se falhar)
         if: steps.testes.outcome == 'failure'
         uses: actions/upload-artifact@v4
@@ -40,7 +38,7 @@ jobs:
           name: relatorio-testes-desktop
           path: desktop/build/reports/tests/test
       - name: Instalador MSI + versão portátil
-        run: ./gradlew.bat -p desktop packageMsi --no-daemon
+        run: ./gradlew.bat -p desktop packageMsi --build-cache
       - name: Versão do app
         id: ver
         shell: bash
@@ -75,13 +73,24 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: FXStudio-Windows
-          path: |
-            FX-Studio-windows.msi
+          path: FX-Studio-windows.msi
+    outputs:
+      ver: ${{ steps.ver.outputs.ver }}
+  publish:
+    # Só a publicação entra em fila (Android e Windows escrevem na MESMA Release v<versão>); a compilação roda em paralelo.
+    needs: windows
+    runs-on: ubuntu-latest
+    concurrency:
+      group: release-v
+      cancel-in-progress: false
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: FXStudio-Windows }
       - name: Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v${{ steps.ver.outputs.ver }}
-          name: FX Studio ${{ steps.ver.outputs.ver }}
+          tag_name: v${{ needs.windows.outputs.ver }}
+          name: FX Studio ${{ needs.windows.outputs.ver }}
           append_body: true
           body: "**Windows:** FX-Studio-windows.msi (Windows 10/11, 64 bits). SHA-256 em entregas/LEIA-ME.md.\n"
           files: FX-Studio-windows.msi

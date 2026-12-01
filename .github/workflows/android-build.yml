@@ -12,9 +12,6 @@ on:
     paths: ["app/**", "gradle/**", "build.gradle.kts", "settings.gradle.kts", ".github/workflows/android-build.yml"]
 permissions:
   contents: write
-concurrency:
-  group: release-v
-  cancel-in-progress: false  # os workflows de Android e Windows publicam na MESMA Release (v<versão>): um de cada vez
 env:
   EXPECTED_CERT_SHA256: 4d8401e68c4c6322d9b3832655579c8d809daaa198865fba8da095ef178617f5
 jobs:
@@ -24,9 +21,19 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: "17" }
+      - uses: gradle/actions/setup-gradle@v4   # cache do Gradle entre runs (dependências e build cache)
+      - name: Cache do NDK e do CMake
+        id: sdkcache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ${{ env.ANDROID_HOME }}/ndk/27.3.13750724
+            ${{ env.ANDROID_HOME }}/cmake/3.22.1
+          key: android-ndk-27.3.13750724-cmake-3.22.1
       - name: SDK/NDK do Android
         run: |
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
+          # o sdkmanager só baixa o que falta (NDK e CMake vêm do cache quando existem)
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0" "ndk;27.3.13750724" "cmake;3.22.1" >/dev/null
           echo "sdk.dir=$ANDROID_HOME" > local.properties
       - name: Chave de assinatura (dos segredos)
@@ -40,7 +47,7 @@ jobs:
           echo "$KS_B64" | base64 -d > "$RUNNER_TEMP/release.keystore"
           { echo "storeFile=$RUNNER_TEMP/release.keystore"; echo "storePassword=$KS_PASS"; echo "keyAlias=$KEY_ALIAS"; echo "keyPassword=$KEY_PASS"; } > keystore.properties
       - name: Compilar o APK release
-        run: ./gradlew :app:assembleRelease --no-daemon --console=plain
+        run: ./gradlew :app:assembleRelease --build-cache --console=plain
       - name: Conferir o certificado
         run: |
           APK=app/build/outputs/apk/release/app-release.apk
@@ -52,11 +59,27 @@ jobs:
       - name: Versão do app
         id: v
         run: echo "ver=$(grep -m1 'versionName' app/build.gradle.kts | sed 's/.*"\(.*\)".*/\1/')" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FXStudio-Android
+          path: FX-Studio-android.apk
+    outputs:
+      ver: ${{ steps.v.outputs.ver }}
+  publish:
+    # Só a publicação entra em fila (Android e Windows escrevem na MESMA Release v<versão>); a compilação roda em paralelo.
+    needs: android
+    runs-on: ubuntu-latest
+    concurrency:
+      group: release-v
+      cancel-in-progress: false
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: FXStudio-Android }
       - name: Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v${{ steps.v.outputs.ver }}
-          name: FX Studio ${{ steps.v.outputs.ver }}
+          tag_name: v${{ needs.android.outputs.ver }}
+          name: FX Studio ${{ needs.android.outputs.ver }}
           append_body: true
           body: "**Android:** FX-Studio-android.apk (Android 10+; compilado e assinado no GitHub com a chave do projeto: instala por cima da versão anterior). Testado no computador; a validação no aparelho é do autor.\n"
           files: FX-Studio-android.apk
