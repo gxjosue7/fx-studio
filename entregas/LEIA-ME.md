@@ -4,10 +4,7 @@
 
 Os APKs 1.7.1 são assinados com a **mesma chave da 1.7.0** (certificado SHA-256 `4d8401e68c4c6322d9b3832655579c8d809daaa198865fba8da095ef178617f5`): **instalam por cima da 1.7.0, sem desinstalar**. Quem está na 1.5.2 ou anterior (chave `19a97603…`, perdida) precisa desinstalar uma vez. **Cuidado para as próximas versões:** essa chave só existe no ambiente de build; para continuar atualizando por cima ela tem de ser preservada fora do ambiente (ver `docs/PROXIMA_SESSAO.md`).
 
-| Arquivo | Bytes | SHA-256 |
-|---|---|---|
-| FX-Studio-debug.apk | 72769723 | fbecb84ba467f495ff20b5ff7ece13620ec0304681892b9ee72da5b34e1d3646 |
-| FX-Studio-release.apk | 10235192 | ddcc5d467a2ba7375e01e7655b6f3b4500bf64614ca3231efde1d924d7cbf1ec |
+**Downloads: página de Releases do repositório** (`android-v1.7.1` = APK release; `desktop-v1.7.1` = MSI do Windows). Os binários não ficam mais no Git (o histórico foi limpo para o repositório ficar público e leve). SHA-256 do APK release 1.7.1: `ddcc5d467a2ba7375e01e7655b6f3b4500bf64614ca3231efde1d924d7cbf1ec` (10235192 bytes). O APK debug deixou de ser publicado.
 
 - **Novo na 1.7.1:** bancos de pads **HOT · LOOP · FX · SMPL · PERF · SFX · MEUS** (**ROLL** e **JUMP** removidos); **REV** agora é o pad 8 do banco **FX**; **MEUS** é um banco livre e vazio (por deck, 2 páginas de 8 com SHIFT; toque de novo na aba para editar) onde se coloca qualquer efeito; os **FX pads piscam em RGB** enquanto o efeito está realmente rodando; **volume maior** nos Sound FX (níveis igualados com limitador suave; banco SFX em 0 dB em vez de −3 dB) e nos sons de PERF (Noise Sweep, Vinyl Noise e caudas de Echo/Reverb Out). Detalhes em `docs/DJ.md` (seção 1.7.1).
 - Testado no computador: 5170 verificações nativas, 184 testes JVM/Robolectric, 8 testes do desktop. **Não validado no aparelho:** o volume (ouvido na JBL), a aparência do pisca RGB e o toque nos novos bancos precisam ser conferidos no Redmi.
