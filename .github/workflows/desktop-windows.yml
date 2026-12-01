@@ -46,6 +46,7 @@ jobs:
         shell: bash
         run: echo "ver=$(grep -m1 'versionName' app/build.gradle.kts | sed 's/.*"\(.*\)".*/\1/')" >> "$GITHUB_OUTPUT"
       - name: Hashes no LEIA-ME (os binários vão só para a Release, não para o Git)
+        continue-on-error: true  # um tropeço no commit do LEIA-ME não pode impedir a Release
         shell: pwsh
         run: |
           $testes = if ("${{ steps.testes.outcome }}" -eq "success") { "todos aprovados" } else { "houve falha (ver o run no GitHub Actions)" }
@@ -68,6 +69,7 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add entregas/LEIA-ME.md
           git commit -m "Entregas: hashes do FX Studio PC (Windows) 1.7.1" || echo "nada a commitar"
+          git checkout -- desktop/resources  # a DLL compilada neste run não vai para o Git (só o LEIA-ME)
           git pull --rebase origin main
           git push origin HEAD:main
       - uses: actions/upload-artifact@v4
