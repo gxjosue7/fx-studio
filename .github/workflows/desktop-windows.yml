@@ -77,20 +77,23 @@ jobs:
     outputs:
       ver: ${{ steps.ver.outputs.ver }}
   publish:
-    # Só a publicação entra em fila (Android e Windows escrevem na MESMA Release v<versão>); a compilação roda em paralelo.
+    # Android e Windows publicam na MESMA Release v<versão>: quem chega primeiro cria, o outro só envia o seu arquivo.
     needs: windows
     runs-on: ubuntu-latest
-    concurrency:
-      group: release-v
-      cancel-in-progress: false
     steps:
       - uses: actions/download-artifact@v4
         with: { name: FXStudio-Windows }
       - name: Release
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: v${{ needs.windows.outputs.ver }}
-          name: FX Studio ${{ needs.windows.outputs.ver }}
-          append_body: true
-          body: "**Windows:** FX-Studio-windows.msi (Windows 10/11, 64 bits). SHA-256 em entregas/LEIA-ME.md.\n"
-          files: FX-Studio-windows.msi
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VER: ${{ needs.windows.outputs.ver }}
+        run: |
+          tag="v$VER"
+          gh release view "$tag" >/dev/null 2>&1 || gh release create "$tag" --target main --title "FX Studio $VER" --notes "**Android:** FX-Studio-android.apk (Android 10+, instala por cima da versão anterior). **Windows:** FX-Studio-windows.msi (Windows 10/11, 64 bits). Testado no computador; a validação no aparelho é do autor." || true
+          for i in 1 2 3 4 5; do
+            gh release upload "$tag" FX-Studio-windows.msi --clobber && exit 0
+            echo "release ainda não existe ou ocupada, tentando de novo ($i)"; sleep 5
+            gh release view "$tag" >/dev/null 2>&1 || gh release create "$tag" --target main --title "FX Studio $VER" --notes "**Android:** FX-Studio-android.apk (Android 10+, instala por cima da versão anterior). **Windows:** FX-Studio-windows.msi (Windows 10/11, 64 bits). Testado no computador; a validação no aparelho é do autor." || true
+          done
+          exit 1
