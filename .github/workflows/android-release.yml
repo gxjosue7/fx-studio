@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ["entregas/FX-Studio-release.apk", "entregas/FX-Studio-debug.apk"]
+    paths: ["entregas/FX-Studio-release.apk"]
 permissions:
   contents: write
 jobs:
@@ -21,7 +21,5 @@ jobs:
         with:
           tag_name: android-v${{ steps.v.outputs.ver }}
           name: FX Studio ${{ steps.v.outputs.ver }} (Android)
-          body: "APKs do Android (release e debug), assinados com a mesma chave da 1.7.0: instalam por cima. SHA-256 em entregas/LEIA-ME.md. Testado no computador; validação no aparelho é do autor."
-          files: |
-            entregas/FX-Studio-release.apk
-            entregas/FX-Studio-debug.apk
+          body: "APK do Android (release), assinados com a mesma chave da 1.7.0: instalam por cima. SHA-256 em entregas/LEIA-ME.md. Testado no computador; validação no aparelho é do autor."
+          files: entregas/FX-Studio-release.apk
