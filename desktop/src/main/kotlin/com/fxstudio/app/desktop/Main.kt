@@ -49,6 +49,8 @@ import com.fxstudio.app.ui.LocalBackDispatcher
 import com.fxstudio.app.ui.StudioScreen
 import com.fxstudio.app.ui.UiActions
 import com.fxstudio.app.ui.components.Hw
+import com.fxstudio.app.ui.components.LocalPadKeys
+import com.fxstudio.app.ui.components.PadKeyRegistry
 import com.fxstudio.app.ui.components.hwKeyFace
 import com.fxstudio.app.ui.components.hwPlate
 import com.fxstudio.app.ui.theme.Fx
@@ -71,15 +73,16 @@ fun main() {
     application {
         val windowState = rememberWindowState(size = DpSize(1360.dp, 800.dp))
         val back = remember { BackDispatcher() }
+        val padKeys = remember { PadKeyRegistry() }  // computer keyboard -> MEUS pads (A S D F / Z X C V, U I O P / H J K L)
         Window(
             onCloseRequest = { graph.shutdown(); exitApplication() },
             state = windowState,
             title = "FX Studio",
-            onPreviewKeyEvent = { e -> e.type == KeyEventType.KeyDown && e.key == Key.Escape && back.dispatch() },
+            onPreviewKeyEvent = { e -> padKeys.onKey(e) || (e.type == KeyEventType.KeyDown && e.key == Key.Escape && back.dispatch()) },
         ) {
             window.minimumSize = java.awt.Dimension(1100, 640)
             val actions = remember { desktopActions(graph, window) }
-            CompositionLocalProvider(LocalBackDispatcher provides back) {
+            CompositionLocalProvider(LocalBackDispatcher provides back, LocalPadKeys provides padKeys) {
                 FxTheme { DesktopRoot(graph, actions) }
             }
         }

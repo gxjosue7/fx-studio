@@ -11,6 +11,7 @@
 #include <cmath>
 #include <memory>
 #include <mutex>
+#include <thread>
 #include <string>
 #include <vector>
 
@@ -54,6 +55,11 @@ public:
     bool running() const { return running_.load(); }
     void setTestMode(int mode) { test_.setMode(mode); }
     void setOutputRoute(int deviceId, int channels);
+    // Device watchdog: Windows can stop or invalidate the output device when the default one changes (Bluetooth headphones off,
+    // speakers, wired headphones...). The watchdog notices a stopped device or a callback that stopped coming and reopens the
+    // output on the CURRENT default device, keeping the engine state (decks, tracks, effects) and its sample rate.
+    int deviceRestarts() const { return restarts_.load(); }
+    bool debugStopDevice();  // tests: stops the device behind the engine's back (as a device change does)
     // phone-only features
     void pushCapture(const int16_t*, int, int64_t, int64_t) {}
     void resetCaptureClock() {}
@@ -69,8 +75,9 @@ public:
 private:
     FxEngine();
     void prepareForRate(float sr);
-    int openDevice();
+    int openDevice(bool keepRate = false);
     void closeDevice();
+    void watchdogLoop();
 
     FxChain chain_;
     PadBank pads_;
@@ -83,6 +90,12 @@ private:
     struct Device;
     std::unique_ptr<Device> dev_;
     std::atomic<bool> running_{false}, studioDrums_{false};
+    std::atomic<bool> wantRunning_{false};  // between start() and stop(): the watchdog keeps the output alive
+    std::atomic<uint64_t> callbacks_{0};
+    std::atomic<bool> deviceEvent_{false};  // miniaudio told us the device stopped / was interrupted
+    std::atomic<int> restarts_{0};
+    std::atomic<bool> watchdogQuit_{false};
+    std::thread watchdog_;
     std::atomic<int> source_{0};
     std::atomic<int> routeDevice_{0}, routeChannels_{2}, outChannels_{2}, outLayout_{0};
     int requestedRate_ = 48000;

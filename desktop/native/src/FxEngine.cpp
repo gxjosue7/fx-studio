@@ -33,9 +33,17 @@ struct FxEngine::Device {
     ma_uint32 playbackCount = 0;
 };
 
+// Called by miniaudio from its own threads: only sets a flag (the watchdog does the work, never from inside this callback).
+static std::atomic<bool>* gDeviceEvent = nullptr;
+static void notifyCallback(const ma_device_notification* n) {
+    if (!gDeviceEvent) return;
+    if (n->type == ma_device_notification_type_stopped || n->type == ma_device_notification_type_interruption_began)
+        gDeviceEvent->store(true);
+}
+
 FxEngine& FxEngine::instance() {
-    static FxEngine e;
-    return e;
+    static FxEngine* e = new FxEngine();  // never destroyed: the watchdog thread lives as long as the process
+    return *e;
 }
 
 FxEngine::FxEngine() : dev_(new Device()) {
@@ -48,6 +56,8 @@ FxEngine::FxEngine() : dev_(new Device()) {
     ma_backend onlyNull[1] = {ma_backend_null};
     const bool useNull = nullAudio && nullAudio[0] == '1';
     if (ma_context_init(useNull ? onlyNull : nullptr, useNull ? 1 : 0, nullptr, &dev_->context) == MA_SUCCESS) dev_->contextOk = true;
+    gDeviceEvent = &deviceEvent_;
+    watchdog_ = std::thread([this] { watchdogLoop(); });
 }
 
 static void dataCallback(ma_device* d, void* out, const void*, ma_uint32 frames) {
@@ -83,12 +93,14 @@ std::string FxEngine::outputDevices() {
     return s;
 }
 
-int FxEngine::openDevice() {
+int FxEngine::openDevice(bool keepRate) {
     if (!dev_->contextOk) return -1;
     ma_device_config cfg = ma_device_config_init(ma_device_type_playback);
     cfg.playback.format = ma_format_f32;
     cfg.playback.channels = routeChannels_.load() >= 4 ? 4 : 2;
-    cfg.sampleRate = (ma_uint32)requestedRate_;
+    // After a device change keep the engine's own rate (miniaudio converts to the new device): decks and effects stay prepared.
+    cfg.sampleRate = (keepRate && prepared_) ? (ma_uint32)sr_ : (ma_uint32)requestedRate_;
+    cfg.notificationCallback = notifyCallback;
     cfg.periodSizeInFrames = 256;  // ~5 ms at 48 kHz
     cfg.performanceProfile = ma_performance_profile_low_latency;
     cfg.dataCallback = dataCallback;
@@ -115,6 +127,8 @@ int FxEngine::openDevice() {
     periodFrames_ = (int)dev_->device.playback.internalPeriodSizeInFrames;
     prepareForRate((float)dev_->device.sampleRate);
     if (ma_device_start(&dev_->device) != MA_SUCCESS) { closeDevice(); return -2; }
+    deviceEvent_.store(false);
+    callbacks_.store(0);
     running_.store(true);
     return 0;
 }
@@ -127,16 +141,52 @@ void FxEngine::closeDevice() {
 int FxEngine::start(Source source, int sampleRate) {
     std::lock_guard<std::mutex> lock(lifecycle_);
     closeDevice();
+    wantRunning_.store(false);
     if (source == Source::Mic || source == Source::External) return -3;  // phone-only sources
     requestedRate_ = sampleRate > 0 ? sampleRate : 0;  // 0 = the device's own rate (no resampling by Windows)
     source_.store((int)source);
     if (!prepared_) prepareForRate(requestedRate_ > 0 ? (float)requestedRate_ : 48000.0f);
+    wantRunning_.store(true);
     return openDevice();
 }
 
 void FxEngine::stop() {
     std::lock_guard<std::mutex> lock(lifecycle_);
+    wantRunning_.store(false);
     closeDevice();
+}
+
+bool FxEngine::debugStopDevice() {
+    std::lock_guard<std::mutex> lock(lifecycle_);
+    if (!dev_->deviceOk) return false;
+    return ma_device_stop(&dev_->device) == MA_SUCCESS;
+}
+
+// Keeps the output alive. Every 300 ms: if the engine should be running but the device is stopped, reported stopped, gone, or
+// no audio callback came for ~1 s, the output is reopened on the current default device (retrying while no device exists).
+void FxEngine::watchdogLoop() {
+    uint64_t last = 0;
+    int still = 0;
+    while (!watchdogQuit_.load()) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(300));
+        if (!wantRunning_.load()) { still = 0; continue; }
+        std::unique_lock<std::mutex> lock(lifecycle_, std::try_to_lock);
+        if (!lock.owns_lock() || !wantRunning_.load()) continue;  // start()/stop()/route change in progress
+        bool bad = false;
+        if (!dev_->deviceOk) bad = true;  // a reopen failed earlier (no device): keep trying
+        else {
+            const ma_device_state st = ma_device_get_state(&dev_->device);
+            const uint64_t cb = callbacks_.load();
+            still = (cb == last) ? still + 1 : 0;
+            last = cb;
+            if (st == ma_device_state_stopped || deviceEvent_.load() || still >= 4) bad = true;
+        }
+        if (!bad) continue;
+        closeDevice();
+        const int r = openDevice(true);
+        if (r == 0) restarts_.fetch_add(1);
+        still = 0; last = 0;
+    }
 }
 
 void FxEngine::setOutputRoute(int deviceId, int channels) {
@@ -149,6 +199,7 @@ void FxEngine::setOutputRoute(int deviceId, int channels) {
 
 void FxEngine::render(float* out, int numFrames, int ch) {
     ScopedFlushDenormals ftz;
+    callbacks_.fetch_add(1, std::memory_order_relaxed);
     const int64_t t0 = nowNs();
     const Source src = (Source)source_.load(std::memory_order_relaxed);
     float peak = 0.0f;

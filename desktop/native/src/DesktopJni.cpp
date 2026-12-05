@@ -12,6 +12,10 @@
 
 #define DJ_JNI(ret, name) extern "C" JNIEXPORT ret JNICALL Java_com_fxstudio_app_desktop_DesktopNative_##name
 
+// Tests: stops the output device behind the engine's back (what a device change does); the watchdog must reopen it.
+DJ_JNI(jboolean, nativeDebugStopDevice)(JNIEnv*, jclass) { return fx::FxEngine::instance().debugStopDevice() ? JNI_TRUE : JNI_FALSE; }
+DJ_JNI(jint, nativeDeviceRestarts)(JNIEnv*, jclass) { return (jint)fx::FxEngine::instance().deviceRestarts(); }
+
 DJ_JNI(jstring, nativeOutputDevices)(JNIEnv* env, jclass) {
     return env->NewStringUTF(fx::FxEngine::instance().outputDevices().c_str());
 }

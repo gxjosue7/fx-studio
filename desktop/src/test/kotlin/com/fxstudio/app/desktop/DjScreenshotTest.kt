@@ -173,6 +173,59 @@ class DjScreenshotTest {
         assertTrue(File(out, "dj-bank-meus.png").length() > 5000)
     }
 
+    /** Keyboard on the MEUS pads: A S D F / Z X C V (deck A), U I O P / H J K L (deck B); SHIFT acts on the deck clicked last. */
+    @Test fun keyboardPressesTheMeusPadsAndShiftActsOnTheLastClickedDeck() {
+        ensureDecks()
+        val keys = com.fxstudio.app.ui.components.PadKeyRegistry()
+        val actions = UiActions(startSource = { graph.startSource(it) }, stopEngine = {})
+        val density = 2.75f
+        val scene = ImageComposeScene(width = (873 * density).toInt(), height = (393 * density).toInt(), density = Density(density)) {
+            CompositionLocalProvider(LocalBackDispatcher provides BackDispatcher(), com.fxstudio.app.ui.components.LocalPadKeys provides keys) { FxTheme { DjScreen(graph, actions, onExit = {}) } }
+        }
+        var t = 0L
+        fun frames(n: Int) { repeat(n) { scene.render(t); t += 33_000_000L; Thread.sleep(6) } }
+        fun click(x: Float, y: Float) {
+            val o = androidx.compose.ui.geometry.Offset((x / 2000f) * 2400f, (y / 900f) * 1080f)
+            scene.sendPointerEvent(androidx.compose.ui.input.pointer.PointerEventType.Press, o)
+            scene.sendPointerEvent(androidx.compose.ui.input.pointer.PointerEventType.Release, o)
+            frames(6)
+        }
+        frames(8)
+        graph.scope.onMain {
+            graph.dj.clearCustomPads(0); graph.dj.clearCustomPads(1)
+            graph.dj.setCustomPad(0, 0, "flanger"); graph.dj.setCustomPad(0, 8, "vinyl"); graph.dj.setCustomPad(1, 7, "stutter")
+            for (d in 0..1) for (id in listOf("flanger", "vinyl", "stutter")) if (graph.dj.quickFxActive(d, id)) graph.dj.quickFx(d, id)
+        }
+        DesktopEngineTest.waitFor(3_000, "custom pads") { graph.dj.customPadId(1, 7) == "stutter" }
+        // the MEUS bank on both decks (7th tab of each row) — a click on a deck also makes it the active one for the SHIFT key
+        click(1418f + 64.4f * 6.5f, 696f); assertTrue("deck B clicked", keys.activeDeck == 1)
+        click(167f + 64.4f * 6.5f, 696f); assertTrue("deck A clicked last", keys.activeDeck == 0)  // (a second click on MEUS would turn EDIT on)
+        frames(6)
+        fun K(k: androidx.compose.ui.input.key.Key, down: Boolean, shift: Boolean = false) = keys.onKey(k, down, shift, false)
+        // deck A pad 1 = key A: flanger on, then off
+        assertTrue(K(androidx.compose.ui.input.key.Key.A, true)); K(androidx.compose.ui.input.key.Key.A, false)
+        DesktopEngineTest.waitFor(3_000, "flanger on by key A") { graph.dj.quickFxActive(0, "flanger") }
+        assertTrue(K(androidx.compose.ui.input.key.Key.A, true)); K(androidx.compose.ui.input.key.Key.A, false)
+        DesktopEngineTest.waitFor(3_000, "flanger off by key A") { !graph.dj.quickFxActive(0, "flanger") }
+        // deck B pad 8 = key L: stutter on deck B
+        assertTrue(K(androidx.compose.ui.input.key.Key.L, true)); K(androidx.compose.ui.input.key.Key.L, false)
+        DesktopEngineTest.waitFor(3_000, "stutter on by key L") { graph.dj.quickFxActive(1, "stutter") }
+        assertTrue("deck A keys did not touch deck B", !graph.dj.quickFxActive(0, "stutter"))
+        // SHIFT held with deck A active (clicked last): second page of deck A -> key A is pad 9 (vinyl)
+        K(androidx.compose.ui.input.key.Key.ShiftLeft, true, shift = true); frames(6)
+        assertTrue(K(androidx.compose.ui.input.key.Key.A, true, shift = true)); K(androidx.compose.ui.input.key.Key.A, false, shift = true)
+        DesktopEngineTest.waitFor(3_000, "vinyl on by SHIFT + A") { graph.dj.quickFxActive(0, "vinyl") }
+        K(androidx.compose.ui.input.key.Key.ShiftLeft, false); frames(6)
+        // SHIFT with deck B active: it acts on deck B only, so key A (deck A) stays on page 1 (flanger), not vinyl
+        click(1418f + 64.4f * 0.5f, 696f); assertTrue(keys.activeDeck == 1)  // deck B (its HOT tab) clicked last
+        K(androidx.compose.ui.input.key.Key.ShiftLeft, true, shift = true); frames(6)
+        assertTrue(K(androidx.compose.ui.input.key.Key.A, true, shift = true)); K(androidx.compose.ui.input.key.Key.A, false, shift = true)
+        DesktopEngineTest.waitFor(3_000, "flanger on: SHIFT did not move deck A to page 2") { graph.dj.quickFxActive(0, "flanger") }
+        K(androidx.compose.ui.input.key.Key.ShiftLeft, false)
+        File(out, "dj-meus-keyboard.png").writeBytes(scene.render(t).encodeToData(EncodedImageFormat.PNG)!!.bytes)
+        scene.close()
+    }
+
     @Test fun renderAllSizes() {
         ensureDecks()
         shot("dj-mobile-873x393", 873, 393, 2.75f)

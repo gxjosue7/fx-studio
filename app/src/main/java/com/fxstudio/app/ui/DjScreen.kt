@@ -45,6 +45,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableLongState
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
@@ -99,6 +100,9 @@ import com.fxstudio.app.ui.components.HwPress
 import com.fxstudio.app.ui.components.HwRoundButton
 import com.fxstudio.app.ui.components.JogFaceState
 import com.fxstudio.app.ui.components.LocalHwWide
+import com.fxstudio.app.ui.components.LocalPadKeys
+import com.fxstudio.app.ui.components.PadKeyBinding
+import com.fxstudio.app.ui.components.PadKeyRegistry
 import com.fxstudio.app.ui.components.drawFaderCapH
 import com.fxstudio.app.ui.components.drawFaderCapV
 import com.fxstudio.app.ui.components.drawFaderSlotV
@@ -208,6 +212,7 @@ private fun DjScreenContent(graph: AppGraph, actions: UiActions, onExit: () -> U
     var panel by rememberSaveable { mutableStateOf<DjPanelTab?>(null) }
     var panelDeck by rememberSaveable { mutableIntStateOf(0) }
     val rec by graph.djRecorder.state.collectAsState()
+    val padKeysRoot = LocalPadKeys.current
     var confirmExit by remember { mutableStateOf(false) }
     var confirmLoad by remember { mutableStateOf<Pair<Int, String>?>(null) }
 
@@ -216,6 +221,8 @@ private fun DjScreenContent(graph: AppGraph, actions: UiActions, onExit: () -> U
         val r = AudioRuntime.state.value
         if (!(r.running && r.source == SourceKind.DJ)) actions.startSource(SourceKind.DJ)
     }
+    // letters typed into the library search / panels / dialogs must not fire pads
+    SideEffect { padKeysRoot?.blocked = showLibrary || panel != null || confirmExit || confirmLoad != null }
     LaunchedEffect(message) { if (message != null) { delay(3200); dj.consumeMessage() } }
 
     // One frame loop for the whole screen: positions are read once per frame and only the drawing
@@ -545,14 +552,28 @@ private fun DeckPanel(graph: AppGraph, d: Int, settings: DjDeckSettings, load: D
     var userEdit by remember { mutableStateOf(false) }
     val haptics = LocalHaptics.current
     val wide = LocalHwWide.current
-    Column(modifier.hwPlate(10.dp, screws = true).padding(6.dp)) {
+    val padKeys = LocalPadKeys.current
+    // the keyboard SHIFT acts as the on-screen SHIFT, but only on the deck that was clicked last with the mouse
+    val keyShift = padKeys != null && padKeys.shiftHeld && padKeys.activeDeck == d
+    val activeForKeys = padKeys != null && padKeys.activeDeck == d
+    Column(modifier.hwPlate(10.dp, screws = true).padding(6.dp)
+        .pointerInput(d, padKeys) {
+            if (padKeys == null) return@pointerInput
+            awaitPointerEventScope {
+                while (true) {
+                    val ev = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                    if (ev.type == androidx.compose.ui.input.pointer.PointerEventType.Press) padKeys.markActiveDeck(d)  // observes only: nothing is consumed
+                }
+            }
+        }) {
         if (wide) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.size(6.dp).clip(CircleShape).background(DjColors.deck[d]))
                 Spacer(Modifier.width(5.dp))
                 HwLabel("DECK " + deckName(d), color = Hw.SteelHi, size = 8.sp)
                 Spacer(Modifier.weight(1f))
-                HwLabel("PERFORMANCE PADS", size = 6.5.sp)
+                if (padKeys != null) HwLabel("TECLADO MEUS · " + PadKeyRegistry.HINT[d], color = if (activeForKeys) Hw.Orange else Hw.SilkDim, size = 6.5.sp)
+                else HwLabel("PERFORMANCE PADS", size = 6.5.sp)
             }
             Spacer(Modifier.height(2.dp))
         }
@@ -583,7 +604,7 @@ private fun DeckPanel(graph: AppGraph, d: Int, settings: DjDeckSettings, load: D
                     }
                     Spacer(Modifier.height(4.dp))
                     // SHIFT is a latch: one tap holds it, the next tap releases it (no need to keep a finger on it)
-                    ToggleKey("SHIFT", shift, Fx.Amber, Modifier.fillMaxWidth().testTag("dj_shift_$d")) { shift = !shift; haptics.tick() }
+                    ToggleKey("SHIFT", shift || keyShift, Fx.Amber, Modifier.fillMaxWidth().testTag("dj_shift_$d")) { shift = !shift; haptics.tick() }
                     Spacer(Modifier.weight(1f))
                     CueButton(dj, d, live, Modifier.testTag("dj_cue_$d"))
                     Spacer(Modifier.height(6.dp))
@@ -613,7 +634,7 @@ private fun DeckPanel(graph: AppGraph, d: Int, settings: DjDeckSettings, load: D
                         Row(Modifier.fillMaxWidth().height(padH).padding(vertical = 1.5.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                             for (col in 0..3) {
                                 val i = row * 4 + col
-                                PerformancePad(graph, d, i, mode, shift, userEdit, live, Modifier.weight(1f).fillMaxHeight())
+                                PerformancePad(graph, d, i, mode, shift || keyShift, userEdit, live, Modifier.weight(1f).fillMaxHeight())
                             }
                         }
                     }
@@ -734,8 +755,7 @@ private fun PerformancePad(graph: AppGraph, d: Int, i: Int, mode: PadMode, shift
         PadMode.SFX -> sfxItem?.name?.uppercase()?.take(9) ?: "—"
     }
     val on = lit || fxOn || sfxOn
-    HwPress(
-        onDown = {
+    val onPadDown: () -> Unit = {
             haptics.tick()
             when (mode) {
                 PadMode.HOT_CUE -> if (shiftNow) dj.deleteHotCue(d, i) else dj.hotCue(d, i)
@@ -752,8 +772,8 @@ private fun PerformancePad(graph: AppGraph, d: Int, i: Int, mode: PadMode, shift
                     else dj.quickFx(d, fxId)
                 PadMode.SFX -> if (shiftNow) graph.sfx.stopAll() else graph.sfx.trigger(sfxIdx)  // SHIFT + SFX pad = STOP ALL
             }
-        },
-        onUp = {  // momentary modes end on release (always, even if the finger slid off)
+        }
+    val onPadUp: () -> Unit = {  // momentary modes end on release (always, even if the finger slid off)
             when (mode) {
                 PadMode.FX -> if (pressedRev) { pressedRev = false; dj.reverse(d, false) }  // always released, even if the finger slid off
                 PadMode.SAMPLER -> if (kitPad != null) graph.drums.release(samplerPad)
@@ -765,11 +785,18 @@ private fun PerformancePad(graph: AppGraph, d: Int, i: Int, mode: PadMode, shift
                 PadMode.SFX -> graph.sfx.release(sfxIdx)
                 else -> {}
             }
-        },
+        }
+    // MEUS bank: the computer keyboard presses this pad with the same code as a click
+    val padKeys = LocalPadKeys.current
+    PadKeyBinding(padKeys, d, i, enabled = mode == PadMode.USER, down = onPadDown, up = onPadUp)
+    val keyDown = padKeys?.isDown(d, i) == true
+    HwPress(
+        onDown = onPadDown,
+        onUp = onPadUp,
         modifier = modifier.testTag("dj_pad_${d}_$i"),
     ) { pressed ->
-      HwPad(base, on, pressed, Modifier.fillMaxSize(), rgbBlink = rgbBlink) {
-        Text(label, color = if (on || pressed) Color.Black else Color.White.copy(alpha = 0.92f), fontSize = if (mode == PadMode.SAMPLER || mode == PadMode.FX || mode == PadMode.PERF || mode == PadMode.SFX || mode == PadMode.USER) 7.5.sp else 10.sp,
+      HwPad(base, on, pressed || keyDown, Modifier.fillMaxSize(), rgbBlink = rgbBlink) {
+        Text(label, color = if (on || pressed || keyDown) Color.Black else Color.White.copy(alpha = 0.92f), fontSize = if (mode == PadMode.SAMPLER || mode == PadMode.FX || mode == PadMode.PERF || mode == PadMode.SFX || mode == PadMode.USER) 7.5.sp else 10.sp,
             fontWeight = FontWeight.Bold, maxLines = 1)
       }
         if (mode == PadMode.USER) {

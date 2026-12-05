@@ -9,4 +9,8 @@ object DesktopNative {
     /** Reads up to buf.size / 2 frames; returns frames read (0 = end). */
     @JvmStatic external fun nativeDecRead(handle: Long, buf: ShortArray): Int
     @JvmStatic external fun nativeDecClose(handle: Long)
+    /** Tests: stops the output device as a device change would; the engine's watchdog reopens it. */
+    @JvmStatic external fun nativeDebugStopDevice(): Boolean
+    /** How many times the watchdog reopened the output (device change, stall). */
+    @JvmStatic external fun nativeDeviceRestarts(): Int
 }
