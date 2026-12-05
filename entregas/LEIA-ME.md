@@ -44,7 +44,7 @@ Nada desta versão foi validado no Redmi Note 13 4G nesta sessão (não há apar
 
 | Arquivo | Bytes | SHA-256 |
 |---|---|---|
-| FX-Studio-windows.msi | 100487232 | 15ec90ed455873178548671e9b9a15526a723dc0730c63a4e3dafedc329cec4f |
+| FX-Studio-windows.msi | 100507712 | ab0215c5dbfa4ca28d9192e71e8d441ba2d3b1a851b317577764b9aba21b7256 |
 
 - **Download:** na página de **Releases** do repositório (tag `desktop-v1.7.1`); os binários do PC não ficam mais no Git (passavam de 95 MiB, perto do limite de 100 MiB do GitHub).
 - **FX-Studio-windows.msi**: instalador (Windows 10/11, 64 bits). Não há mais versão portátil (zip).
